@@ -565,14 +565,7 @@ async function ensureWebhook(env) {
 }
 
 // ---------- единая смена состояния света (от платы или из облака) ----------
-// Запасной вариант на случай, когда KV не принимает записи (исчерпан дневной лимит):
-// состояние света держим в памяти, чтобы оповещения о свете всё равно приходили (возможен редкий дубль)
-let MEM_STATE = null;
-async function getState(env) {
-  const kv = await env.STATE.get("state", "json");
-  if (MEM_STATE && (!kv || (MEM_STATE.since || 0) > (kv.since || 0))) return MEM_STATE;
-  return kv;
-}
+async function getState(env) { return env.STATE.get("state", "json"); }
 async function setGrid(env, gridOn, volts, source, bmsData) {
   const now = nowSec();
   const state = (await getState(env)) || {};
@@ -597,13 +590,11 @@ async function setGrid(env, gridOn, volts, source, bmsData) {
     next.off_sec = (state.off_day === today ? state.off_sec || 0 : 0) + (now - start);
     next.off_day = today;
   }
-  let out = env;
-  try { await env.STATE.put("state", JSON.stringify(next)); MEM_STATE = null; } // сначала состояние — кнопка «Что сейчас» сразу увидит новое событие
-  catch (e) { // KV не принял запись — помним в памяти и отправляем сразу, не дожидаясь конца обработки
-    console.log("state в память: " + e.message); MEM_STATE = next;
-    if (env.__q) out = Object.getPrototypeOf(env);
-  }
-  await tgSendAll(out, gridMsg(gridOn, kyivTime(), dur, b, volts, last), undefined, gridKb(gridOn, now));
+  // сначала состояние — кнопка «Что сейчас» сразу увидит новое событие. Если KV не принял запись,
+  // не шлём ничего: без сохранённого состояния сообщение повторялось бы при каждой проверке
+  try { await env.STATE.put("state", JSON.stringify(next)); }
+  catch (e) { console.log("state: " + e.message); return; }
+  await tgSendAll(env, gridMsg(gridOn, kyivTime(), dur, b, volts, last), undefined, gridKb(gridOn, now));
 }
 function gridMsg(gridOn, time, dur, b, volts, last) {
   const fresh = b && b.fresh;
@@ -645,7 +636,11 @@ async function check(env) {
                      : ["📟  Плата тоже молчит — скорее всего, дома нет интернета", "Пока связи нет, о свете бот сообщить не сможет"])), viaBoard ? NIGHT_SILENT : undefined);
     link.lost = true; linkChanged = true;
   }
-  if (linkChanged) try { await env.STATE.put("link", JSON.stringify(link)); } catch (e) { console.log("link: " + e.message); }
+  if (linkChanged) try { await env.STATE.put("link", JSON.stringify(link)); }
+  catch (e) { // KV не принял запись: сообщения о связи не шлём (иначе повторялись бы каждую минуту), свет проверяем дальше
+    console.log("link: " + e.message); if (env.__q) env.__q.length = 0;
+    if (points) link.lost = false;
+  }
   if (!points || link.lost) return;
 
   // --- свет ---
