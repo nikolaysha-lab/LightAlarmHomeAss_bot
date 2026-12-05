@@ -65,11 +65,14 @@ async function call(env, auth, action, params = {}) {
 async function getAuth(env, force = false) {
   let auth = await env.STATE.get("auth", "json");
   if (!force && auth && Date.now() / 1000 < auth.expire - 600) return auth;
+  // повторный вход не чаще раза в 30 мин: если облако просто отвечает ошибкой (инвертор офлайн),
+  // не тратим записи KV каждую минуту
+  if (force && auth && auth.at && Date.now() / 1000 - auth.at < 1800) return null;
   const dat = await call(env, null, "authSource", {
     usr: env.SMARTESS_USER, "company-key": COMPANY_KEY, source: "1",
     _app_client_: "web", _app_id_: "power-watch", _app_version_: "1.0",
   });
-  auth = { token: dat.token, secret: dat.secret, expire: Date.now() / 1000 + Number(dat.expire) };
+  auth = { token: dat.token, secret: dat.secret, expire: Date.now() / 1000 + Number(dat.expire), at: Date.now() / 1000 };
   await env.STATE.put("auth", JSON.stringify(auth));
   return auth;
 }
@@ -95,8 +98,9 @@ async function readInverter(env) {
   try {
     const auth = await getAuth(env);
     return await call(env, auth, "queryDeviceLastData", { ...(await getDevice(env, auth)), i18n: "en" }) || [];
-  } catch (e) { // токен мог протухнуть — входим заново
+  } catch (e) { // токен мог протухнуть — входим заново (но не чаще раза в 30 мин)
     const auth = await getAuth(env, true);
+    if (!auth) throw e;
     await env.STATE.delete("dev");
     return await call(env, auth, "queryDeviceLastData", { ...(await getDevice(env, auth)), i18n: "en" }) || [];
   }
@@ -221,7 +225,7 @@ function cellsRows(b) { // 8 банок по 2 в строку, слабая ⬇
 const kwh = wh => `${f1(wh / 1000)} кВт·ч`;
 function kyivDay(ts = Date.now()) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" }).format(new Date(ts)); }
 async function enrich(env, b, st) { // средняя нагрузка за текущее отключение
-  st = st || (await env.STATE.get("state", "json")) || {};
+  st = st || (await getState(env)) || {};
   if (b && st.grid_on === false && st.out && b.st && st.out.wh != null) {
     const h = (nowSec() - st.out.at) / 3600;
     if (h > 1 / 6) b.avgW = Math.max(0, b.st.tot_out - st.out.wh) / h;
@@ -301,7 +305,7 @@ async function healthDaily(env) { // раз в день в 10:xx: итог ра�
 }
 async function batteryText(env) {
   const now = nowSec();
-  const st = (await env.STATE.get("state", "json")) || {};
+  const st = (await getState(env)) || {};
   const head = lightHead(st.grid_on, st.since ? fmtDuration(now - st.since) : "");
   const b = await getBms(env);
   if (!b) return msg([head], quote(["🔋  Плата у батареи ещё не подключена"]));
@@ -406,11 +410,12 @@ async function handleBms(request, env) {
       await tgSendAll(env, msg([title], [lh, battHead(b), timeCell(b)].filter(Boolean).join("\n"), fl ? quote([fl]) : null), lvl > 20 ? NIGHT_SILENT : undefined);
     }
     // начало заряда: запоминаем, с какого % и когда начали (сбрасываем, если батарея снова пошла в разряд)
-    if (b.current > 0.5 && !alerts.cs && soc < 99) { alerts.cs = { soc, at: now, wh: st.tot_in || 0 }; changed = true; }
+    if (b.current > 0.5 && !alerts.cs && soc < 100) { alerts.cs = { soc, at: now, wh: st.tot_in || 0 }; changed = true; }
     if (b.current < -GRID_OFF_A && alerts.cs) { delete alerts.cs; changed = true; }
     // полный заряд
-    if (soc < 95 && alerts.full) { alerts.full = false; changed = true; }
-    if (soc >= 100 && !alerts.full) {
+    // взводим: после отключения света (если батарея хоть немного потратилась) или при падении ниже 95%
+    if (alerts.full && (soc < 95 || (b.grid === false && soc < 100))) { alerts.full = false; changed = true; }
+    if (soc >= 100 && !alerts.full && b.grid !== false) {
       alerts.full = true; changed = true;
       const cs = alerts.cs, R = [];
       if (cs) {
@@ -531,7 +536,16 @@ async function tg(env, method, body) {
 // тихо: мелкие новости всегда, «средние» — ночью (23:00–07:00). Свет, садящаяся батарея и ошибки BMS — всегда со звуком
 const SILENT = "silent", NIGHT_SILENT = "night";
 function isNight() { const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", hour12: false }).format(new Date())); return h >= 23 || h < 7; }
+// Сообщения откладываем до конца обработки: если запись в KV не удалась (например, исчерпан дневной лимит),
+// состояние не сохранится — и сообщение не уйдёт, иначе оно повторялось бы каждую минуту
+async function deferSends(env, fn) {
+  const e = Object.create(env); e.__q = [];
+  const res = await fn(e);
+  for (const a of e.__q) await tgSendAll(env, ...a);
+  return res;
+}
 async function tgSendAll(env, text, mode, kb) {
+  if (env.__q) { env.__q.push([text, mode, kb]); return 1; }
   let ok = 0;
   const quiet = mode === SILENT || (mode === NIGHT_SILENT && isNight());
   for (const id of chatIds(env)) {
@@ -551,9 +565,17 @@ async function ensureWebhook(env) {
 }
 
 // ---------- единая смена состояния света (от платы или из облака) ----------
+// Запасной вариант на случай, когда KV не принимает записи (исчерпан дневной лимит):
+// состояние света держим в памяти, чтобы оповещения о свете всё равно приходили (возможен редкий дубль)
+let MEM_STATE = null;
+async function getState(env) {
+  const kv = await env.STATE.get("state", "json");
+  if (MEM_STATE && (!kv || (MEM_STATE.since || 0) > (kv.since || 0))) return MEM_STATE;
+  return kv;
+}
 async function setGrid(env, gridOn, volts, source, bmsData) {
   const now = nowSec();
-  const state = (await env.STATE.get("state", "json")) || {};
+  const state = (await getState(env)) || {};
   if (state.grid_on === undefined) {
     await env.STATE.put("state", JSON.stringify({ grid_on: gridOn, since: now, src: source }));
     return;
@@ -575,8 +597,13 @@ async function setGrid(env, gridOn, volts, source, bmsData) {
     next.off_sec = (state.off_day === today ? state.off_sec || 0 : 0) + (now - start);
     next.off_day = today;
   }
-  await env.STATE.put("state", JSON.stringify(next)); // сначала состояние — кнопка «Что сейчас» сразу увидит новое событие
-  await tgSendAll(env, gridMsg(gridOn, kyivTime(), dur, b, volts, last), undefined, gridKb(gridOn, now));
+  let out = env;
+  try { await env.STATE.put("state", JSON.stringify(next)); MEM_STATE = null; } // сначала состояние — кнопка «Что сейчас» сразу увидит новое событие
+  catch (e) { // KV не принял запись — помним в памяти и отправляем сразу, не дожидаясь конца обработки
+    console.log("state в память: " + e.message); MEM_STATE = next;
+    if (env.__q) out = Object.getPrototypeOf(env);
+  }
+  await tgSendAll(out, gridMsg(gridOn, kyivTime(), dur, b, volts, last), undefined, gridKb(gridOn, now));
 }
 function gridMsg(gridOn, time, dur, b, volts, last) {
   const fresh = b && b.fresh;
@@ -618,7 +645,7 @@ async function check(env) {
                      : ["📟  Плата тоже молчит — скорее всего, дома нет интернета", "Пока связи нет, о свете бот сообщить не сможет"])), viaBoard ? NIGHT_SILENT : undefined);
     link.lost = true; linkChanged = true;
   }
-  if (linkChanged) await env.STATE.put("link", JSON.stringify(link));
+  if (linkChanged) try { await env.STATE.put("link", JSON.stringify(link)); } catch (e) { console.log("link: " + e.message); }
   if (!points || link.lost) return;
 
   // --- свет ---
@@ -627,7 +654,7 @@ async function check(env) {
   const gridOn = volts >= MIN_VOLTAGE;
   if (await espIsPrimary(env)) {
     // плата быстрее; облако только сверяем
-    const st = (await env.STATE.get("state", "json")) || {};
+    const st = (await getState(env)) || {};
     if (st.grid_on !== undefined && st.grid_on !== gridOn) console.log(`Облако и плата расходятся: облако=${gridOn}, бот=${st.grid_on}`);
   } else {
     await setGrid(env, gridOn, volts, "cloud");
@@ -646,7 +673,7 @@ function modeText(points) {
 }
 async function statusText(env) {
   const now = nowSec();
-  const state = (await env.STATE.get("state", "json")) || {};
+  const state = (await getState(env)) || {};
   let points = null, err = null;
   try { points = await readInverter(env); } catch (e) { err = e.message; }
   const b = await getBms(env);
@@ -716,7 +743,7 @@ const nowHMS = () => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv",
 // 🔄 под сообщением «Свет пропал/появился»: заголовок события не трогаем, обновляем только «что сейчас»
 const gridKb = (on, at) => ({ inline_keyboard: [[{ text: "🔄 Что сейчас", callback_data: `g:${on ? 1 : 0}:${Math.round(at)}` }]] });
 async function gridLive(env, on, at) {
-  const now = nowSec(), st = (await env.STATE.get("state", "json")) || {};
+  const now = nowSec(), st = (await getState(env)) || {};
   const b = await getBms(env);
   const fresh = b && b.fresh;
   if (fresh) await enrich(env, b, st);
@@ -797,8 +824,8 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       try { await ensureWebhook(env); } catch (e) { console.log("webhook: " + e.message); }
-      try { await check(env); } catch (e) { console.log("Ошибка: " + e.message); }
-      try { await checkBmsLink(env); } catch (e) { console.log("bms link: " + e.message); }
+      try { await deferSends(env, check); } catch (e) { console.log("Ошибка: " + e.message); }
+      try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
       try { if (kyivTime().startsWith("10:")) await healthDaily(env); } catch (e) { console.log("health: " + e.message); }
       // сторожевой пинг (Healthchecks.io): если бот перестанет работать, сервис сам пришлёт тревогу в Telegram
       if (env.HC_URL) try { await fetch(env.HC_URL); } catch (e) { console.log("hc: " + e.message); }
@@ -807,7 +834,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/tg") return handleTelegram(request, env);
-    if (request.method === "POST" && url.pathname === "/bms") return handleBms(request, env);
+    if (request.method === "POST" && url.pathname === "/bms") return deferSends(env, e => handleBms(request, e)).catch(err => { console.log("bms: " + err.message); return new Response("kv error", { status: 503 }); });
     if (request.method === "POST" && url.pathname === "/fw/upload") return fwUpload(request, env);
     if (request.method === "GET" && url.pathname === "/fw/bin") return fwServe(request, env, "bin");
     if (request.method === "GET" && url.pathname === "/fw/md5") return fwServe(request, env, "md5");
