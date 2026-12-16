@@ -438,6 +438,18 @@ async function handleBms(request, env) {
   st.tot_out = (st.tot_out || 0) + dout; st.tot_in = (st.tot_in || 0) + din;
   if (saving) { st.in = (st.in || 0) + din; st.out = (st.out || 0) + dout; }
   else { b.e_in = prev.e_in; b.e_out = prev.e_out; } // не сохраняем — дельту учтём при сохранении (итоги выше — только для этого ответа)
+  // история для графиков: точка раз в ~6 мин за сутки + почасовые итоги за неделю (пишется вместе с данными батареи — лишних записей в KV нет)
+  b.h24 = prev.h24 || []; b.h7 = prev.h7 || [];
+  if (saving && b.online && b.soc != null) {
+    const w = b.current != null ? Math.round(b.current * (b.voltage || 0)) : 0;
+    const off = b.grid === false ? 1 : 0;
+    b.h24.push([Math.round(now), Math.round(b.soc), w, off]);
+    while (b.h24.length && b.h24[0][0] < now - 86400) b.h24.shift();
+    const hr = Math.floor(now / 3600) * 3600, last = b.h7[b.h7.length - 1];
+    if (last && last[0] === hr) { last[1] = Math.round(b.soc); last[2] += Math.round(dout); last[3] += Math.round(din); last[4] = last[4] || off; }
+    else b.h7.push([hr, Math.round(b.soc), Math.round(dout), Math.round(din), off]);
+    while (b.h7.length && b.h7[0][0] < hr - 7 * 86400) b.h7.shift();
+  }
   if (saving) {
     if (prev.lost) await tgSendAll(env, msg([`${ICON_BOARD} <b>Плата у батареи снова на связи</b>`], quote([row("⏳", "", `не было данных ${fmtDuration(now - prev.at)}`)])), SILENT);
     await env.STATE.put("bms", JSON.stringify(b));
@@ -733,7 +745,7 @@ async function linkText(env) {
 // кнопка «🔄 Обновить» под Состоянием / Батареей / Связью — обновляет то же сообщение
 const VIEWS = { status: statusText, battery: batteryText, link: linkText };
 const refreshKb = v => ({ inline_keyboard: [[{ text: "🔄 Обновить", callback_data: "r:" + v }],
-  ...(v === "battery" ? [[{ text: "🩺 Здоровье батареи", callback_data: "health" }]] : [])] });
+  ...(v === "battery" ? [[{ text: "📈 График", callback_data: "chart:d" }, { text: "🩺 Здоровье", callback_data: "health" }]] : [])] });
 const nowHMS = () => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date());
 // 🔄 под сообщением «Свет пропал/появился»: заголовок события не трогаем, обновляем только «что сейчас»
 const gridKb = (on, at) => ({ inline_keyboard: [[{ text: "🔄 Что сейчас", callback_data: `g:${on ? 1 : 0}:${Math.round(at)}` }]] });
@@ -748,6 +760,76 @@ async function gridLive(env, on, at) {
   if (fresh) { const fl = battFlowRow(b); if (fl) R.push(fl); }
   return msg([lightHead(on, kyivTime(at * 1000), true), fresh ? battHead(b) : null, fresh ? timeCell(b) : null], quote(R)) + `\n\n<i>🔄 обновлено ${nowHMS()}</i>`;
 }
+// ---------- графики (картинку рисует QuickChart, бот отправляет её в чат) ----------
+const chartKb = { inline_keyboard: [[{ text: "📈 Сутки", callback_data: "chart:d" }, { text: "📊 Неделя", callback_data: "chart:w" }]] };
+function tHM(t) { return kyivTime(t * 1000); }
+function dayLabel(t) { return new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", weekday: "short", day: "numeric" }).format(new Date(t * 1000)); }
+async function chartPng(cfg) {
+  const r = await fetch("https://quickchart.io/chart", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version: "4", width: 900, height: 500, devicePixelRatio: 2, backgroundColor: "white", format: "png", chart: cfg }) });
+  if (!r.ok) throw new Error("QuickChart " + r.status);
+  return r.arrayBuffer();
+}
+function chartConfig(labels, sets, yRight, xTicks) {
+  return {
+    type: "bar", data: { labels, datasets: sets },
+    options: {
+      animation: false, plugins: { legend: { position: "bottom", labels: { boxWidth: 14, font: { size: 14 } } } },
+      scales: {
+        x: { stacked: true, grid: { display: false }, ticks: xTicks ? { maxTicksLimit: xTicks, maxRotation: 0, font: { size: 13 } } : { autoSkip: false, maxRotation: 0, font: { size: 13 } } },
+        soc: { position: "left", min: 0, max: 100, title: { display: true, text: "Заряд, %" }, ticks: { stepSize: 20 } },
+        p: { position: "right", stacked: true, title: { display: true, text: yRight }, grid: { display: false } },
+      },
+    },
+  };
+}
+async function chartDay(env) {
+  const b = await getBms(env), h = (b && b.h24) || [];
+  if (h.length < 3) return null;
+  const labels = h.map(x => tHM(x[0]));
+  const offSec = h.reduce((a, x, i) => a + (x[3] && i ? x[0] - h[i - 1][0] : 0), 0);
+  const outages = h.filter((x, i) => x[3] && (!i || !h[i - 1][3])).length;
+  const cfg = chartConfig(labels, [
+    { type: "bar", label: "Нет света", yAxisID: "soc", data: h.map(x => x[3] ? 100 : null), backgroundColor: "rgba(120,120,120,0.18)", barPercentage: 1, categoryPercentage: 1, order: 3 },
+    { type: "line", label: "Заряд %", yAxisID: "soc", data: h.map(x => x[1]), borderColor: "#2a7de1", borderWidth: 3, pointRadius: 0, tension: 0.3, order: 1 },
+    { type: "bar", label: "Разряд, Вт", yAxisID: "p", data: h.map(x => x[2] < 0 ? -x[2] : 0), backgroundColor: "rgba(220,60,60,0.75)", order: 2 },
+    { type: "bar", label: "Заряд, Вт", yAxisID: "p", data: h.map(x => x[2] > 0 ? x[2] : 0), backgroundColor: "rgba(60,170,90,0.6)", order: 2 },
+  ], "Мощность, Вт", 8);
+  const st = (b && b.st) || {};
+  const cap = msg(["📈 <b>Батарея за сутки</b>"], quote([
+    row(DIS, "", `ушло ${kwh(st.out || 0)} · ${CHG} пришло ${kwh(st.in || 0)} (за сегодня)`),
+    row("🔴", "", outages ? `без света ${fmtDuration(offSec)} · отключений: ${outages}` : "отключений не было"),
+  ]));
+  return { png: await chartPng(cfg), cap };
+}
+async function chartWeek(env) {
+  const b = await getBms(env), h = (b && b.h7) || [];
+  if (h.length < 3) return null;
+  const labels = h.map(x => tHM(x[0]).startsWith("00") ? dayLabel(x[0]) : "");
+  const days = {};
+  for (const x of h) { const d = kyivDay(x[0] * 1000); days[d] = days[d] || { o: 0, i: 0, off: 0 }; days[d].o += x[2]; days[d].i += x[3]; days[d].off += x[4]; }
+  const cfg = chartConfig(labels, [
+    { type: "bar", label: "Нет света", yAxisID: "soc", data: h.map(x => x[4] ? 100 : null), backgroundColor: "rgba(120,120,120,0.18)", barPercentage: 1, categoryPercentage: 1, order: 3 },
+    { type: "line", label: "Заряд %", yAxisID: "soc", data: h.map(x => x[1]), borderColor: "#2a7de1", borderWidth: 2, pointRadius: 0, tension: 0.3, order: 1 },
+    { type: "bar", label: "Ушло, Вт·ч", yAxisID: "p", data: h.map(x => x[2]), backgroundColor: "rgba(220,60,60,0.75)", order: 2 },
+    { type: "bar", label: "Пришло, Вт·ч", yAxisID: "p", data: h.map(x => x[3]), backgroundColor: "rgba(60,170,90,0.6)", order: 2 },
+  ], "Энергия за час, Вт·ч", 0);
+  const R = Object.entries(days).slice(-7).map(([d, v]) =>
+    row(dayLabel(Date.parse(d + "T12:00:00Z") / 1000), "", `${DIS} ${kwh(v.o)}  ${CHG} ${kwh(v.i)}` + (v.off ? `  🔴 ~${v.off} ч` : "")));
+  return { png: await chartPng(cfg), cap: msg(["📊 <b>Батарея за неделю</b>"], quote(R)) };
+}
+async function sendChart(env, chat, kind) {
+  let c = null;
+  try { c = kind === "w" ? await chartWeek(env) : await chartDay(env); }
+  catch (e) { console.log("chart: " + e.message); await tg(env, "sendMessage", { chat_id: chat, text: "Не получилось нарисовать график, попробуйте позже" }); return; }
+  if (!c) { await tg(env, "sendMessage", { chat_id: chat, text: "Данных для графика пока мало — история копится с момента обновления бота (нужно хотя бы полчаса, для недели — несколько часов)" }); return; }
+  const fd = new FormData();
+  fd.append("chat_id", chat); fd.append("caption", c.cap); fd.append("parse_mode", "HTML");
+  fd.append("reply_markup", JSON.stringify(chartKb));
+  fd.append("photo", new Blob([c.png], { type: "image/png" }), "chart.png");
+  const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendPhoto`, { method: "POST", body: fd });
+  if (!r.ok) console.log("sendPhoto: " + await r.text());
+}
 async function handleCallback(env, cq) {
   const chat = String(cq.message?.chat?.id || "");
   if (!chatIds(env).includes(chat)) return;
@@ -757,6 +839,11 @@ async function handleCallback(env, cq) {
     const f = await fwText(env);
     await tg(env, "editMessageText", { chat_id: chat, message_id: cq.message.message_id, parse_mode: "HTML", text: f.text, reply_markup: f.kb });
     await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Плата обновится в течение 1–2 минут" });
+    return;
+  }
+  if (cq.data === "chart:d" || cq.data === "chart:w") {
+    await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Рисую график…" });
+    await sendChart(env, chat, cq.data.slice(6));
     return;
   }
   if (cq.data === "health") {
