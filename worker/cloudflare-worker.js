@@ -6,7 +6,7 @@
 // Батарея: плата ESP32 рядом с JK BMS раз в минуту шлёт POST /bms с заголовком X-Key.
 // Ключ платы выводится из TG_TOKEN (команда /bmskey в боте), отдельный секрет не нужен.
 // Прошивка платы обновляется по Wi‑Fi: GitHub Actions -> POST /fw/upload, команда /update в боте.
-// Команды: /status /battery /link /health /update /app /bmskey
+// Команды: /status /battery /chart /link /health /update /app /bmskey
 
 const BASE = "https://api.dessmonitor.com/public/";
 const COMPANY_KEY = "bnrl_frRFjEz8Mkn";
@@ -421,7 +421,7 @@ async function handleBms(request, env) {
       const cs = alerts.cs, R = [];
       if (cs) {
         R.push(row(CHG, "", `${Math.round(cs.soc)}% → 100% за ${fmtDuration(now - cs.at)}`));
-        const wh = (st.tot_in || 0) - (cs.wh || 0);
+        const wh = (st.tot_in || 0) + din - (cs.wh || 0);
         if (wh > 10) R.push(row("⚡", "", `зарядили ${kwh(wh)}`));
       }
       R.push(row("📦", "Ёмкость", `${Math.round(b.remain_ah ?? 0)} А·ч`), row("🔋", "Напряжение", `${f2(b.voltage ?? 0)} В`));
@@ -796,7 +796,7 @@ async function chartDay(env) {
     { type: "bar", label: "Разряд, Вт", yAxisID: "p", data: h.map(x => x[2] < 0 ? -x[2] : 0), backgroundColor: "rgba(220,60,60,0.75)", order: 2 },
     { type: "bar", label: "Заряд, Вт", yAxisID: "p", data: h.map(x => x[2] > 0 ? x[2] : 0), backgroundColor: "rgba(60,170,90,0.6)", order: 2 },
   ], "Мощность, Вт", 8);
-  const st = (b && b.st) || {};
+  const st = b && b.st && b.st.day === kyivDay() ? b.st : {}; // итоги только за сегодня (после полуночи — с нуля)
   const cap = msg(["📈 <b>Батарея за сутки</b>"], quote([
     row(DIS, "", `ушло ${kwh(st.out || 0)} · ${CHG} пришло ${kwh(st.in || 0)} (за сегодня)`),
     outages ? row("🔴", "", `без света ${fmtDuration(offSec)} · отключений: ${outages}`) : row("🟢", "", "отключений не было"),
