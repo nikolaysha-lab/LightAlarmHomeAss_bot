@@ -1,5 +1,5 @@
 // Оповещения о свете: SmartESS (DessMonitor) -> Telegram. Cloudflare Worker.
-// Каждую минуту: проверка сети + проверка связи с инвертором. Кнопки: Состояние, Батарея, Связь, Приложение JK.
+// Каждую минуту: проверка сети + проверка связи с инвертором. Кнопки: Состояние, Батарея, График, Связь, Приложение JK.
 // Секреты: SMARTESS_USER, SMARTESS_PASS, TG_TOKEN, TG_CHAT_ID (несколько id через запятую).
 // Переменная WORKER_URL — адрес этого воркера (для приёма нажатий кнопок). KV: STATE.
 // Необязательная переменная HC_URL — адрес пинга Healthchecks.io (сторож: тревога, если бот перестал работать).
@@ -18,8 +18,9 @@ const BTN_STATUS = "📊 Состояние";
 const BTN_BATTERY = "🔋 Батарея";
 const BTN_LINK = "📡 Связь";
 const BTN_APP = "📱 Приложение JK";
+const BTN_CHART = "📈 График";
 const KEYBOARD = {
-  keyboard: [[{ text: BTN_STATUS }, { text: BTN_BATTERY }], [{ text: BTN_LINK }, { text: BTN_APP }]],
+  keyboard: [[{ text: BTN_STATUS }, { text: BTN_BATTERY }, { text: BTN_CHART }], [{ text: BTN_LINK }, { text: BTN_APP }]],
   resize_keyboard: true, is_persistent: true,
 };
 
@@ -798,7 +799,7 @@ async function chartDay(env) {
   const st = (b && b.st) || {};
   const cap = msg(["📈 <b>Батарея за сутки</b>"], quote([
     row(DIS, "", `ушло ${kwh(st.out || 0)} · ${CHG} пришло ${kwh(st.in || 0)} (за сегодня)`),
-    row("🔴", "", outages ? `без света ${fmtDuration(offSec)} · отключений: ${outages}` : "отключений не было"),
+    outages ? row("🔴", "", `без света ${fmtDuration(offSec)} · отключений: ${outages}`) : row("🟢", "", "отключений не было"),
   ]));
   return { png: await chartPng(cfg), cap };
 }
@@ -885,6 +886,7 @@ async function handleTelegram(request, env) {
     await tg(env, "sendMessage", { chat_id: chat, text: await VIEWS[view](env), parse_mode: "HTML", reply_markup: refreshKb(view) });
     return new Response("ok");
   }
+  if (text === BTN_CHART || text === "/chart") { await sendChart(env, chat, "d"); return new Response("ok"); }
   if (text === "/update") {
     const f = await fwText(env);
     await tg(env, "sendMessage", { chat_id: chat, text: f.text, parse_mode: "HTML", reply_markup: f.kb || KEYBOARD });
