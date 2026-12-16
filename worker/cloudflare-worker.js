@@ -20,7 +20,7 @@ const BTN_LINK = "📡 Связь";
 const BTN_APP = "📱 Приложение JK";
 const BTN_CHART = "📈 График";
 const KEYBOARD = {
-  keyboard: [[{ text: BTN_STATUS }, { text: BTN_BATTERY }, { text: BTN_CHART }], [{ text: BTN_LINK }, { text: BTN_APP }]],
+  keyboard: [[{ text: BTN_STATUS }, { text: BTN_BATTERY }], [{ text: BTN_CHART }, { text: BTN_LINK }, { text: BTN_APP }]],
   resize_keyboard: true, is_persistent: true,
 };
 
