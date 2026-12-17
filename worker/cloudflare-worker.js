@@ -1,12 +1,13 @@
 // Оповещения о свете: SmartESS (DessMonitor) -> Telegram. Cloudflare Worker.
-// Каждую минуту: проверка сети + проверка связи с инвертором. Кнопки: Состояние, Батарея, График, Связь, Приложение JK.
+// Каждую минуту: проверка сети + связи с инвертором. Всё подробно — в мини-приложении (кнопка «📱 Открыть»), в чат — только оповещения.
 // Секреты: SMARTESS_USER, SMARTESS_PASS, TG_TOKEN, TG_CHAT_ID (несколько id через запятую).
 // Переменная WORKER_URL — адрес этого воркера (для приёма нажатий кнопок). KV: STATE.
 // Необязательная переменная HC_URL — адрес пинга Healthchecks.io (сторож: тревога, если бот перестал работать).
 // Батарея: плата ESP32 рядом с JK BMS раз в минуту шлёт POST /bms с заголовком X-Key.
 // Ключ платы выводится из TG_TOKEN (команда /bmskey в боте), отдельный секрет не нужен.
 // Прошивка платы обновляется по Wi‑Fi: GitHub Actions -> POST /fw/upload, команда /update в боте.
-// Команды: /status /battery /chart /link /health /update /app /bmskey
+// Служебные команды: /update (прошивка платы), /health (отчёт о батарее), /dtek (карточка графика ДТЭК), /bmskey
+// Привязка BROWSER (браузер Cloudflare) — для картинок графика ДТЭК; без неё всё уходит текстом.
 
 const BASE = "https://api.dessmonitor.com/public/";
 const COMPANY_KEY = "bnrl_frRFjEz8Mkn";
@@ -14,15 +15,6 @@ const MIN_VOLTAGE = 170;
 const STALE_MIN = 30; // столько минут без новых данных от SmartESS = потеря связи (облако само обновляется раз в 5–15 мин)
 const LINK_SAVE_SEC = 1200; // отметку «данные SmartESS свежие» пишем в KV не чаще раза в 20 мин
 
-const BTN_STATUS = "📊 Состояние";
-const BTN_BATTERY = "🔋 Батарея";
-const BTN_LINK = "📡 Связь";
-const BTN_APP = "📱 Приложение JK";
-const BTN_CHART = "📈 График";
-const KEYBOARD = {
-  keyboard: [[{ text: BTN_STATUS }, { text: BTN_BATTERY }], [{ text: BTN_CHART }, { text: BTN_LINK }, { text: BTN_APP }]],
-  resize_keyboard: true, is_persistent: true,
-};
 
 // Оповещения по заряду: от 60% каждые 10%, от 20% каждые 5%
 const SOC_LEVELS = [60, 50, 40, 30, 20, 15, 10, 7];
@@ -35,6 +27,10 @@ const BMS_SAVE_SEC = 360;     // данные батареи пишем в KV р
 // Бюджет записей KV в сутки (лимит 1000): батарея ~240, SmartESS ~72, события/статистика ~30 → ~350 (35%)
 const ESP_PRIMARY_MIN = 8;    // плата — главный источник света, пока её данные свежее 8 минут
 const APP_PAUSE_MIN = 15;     // на сколько минут плата отпускает Bluetooth для приложения JK
+// График отключений ДТЭК (Одеса): зеркало сайта ДТЭК на GitHub, обновляется сообществом каждые несколько минут
+const DTEK_GROUP = "2.1"; // группа по умолчанию; поменять можно в мини-приложении (хранится в KV dtek.group)
+
+const DTEK_URL = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/odesa.json";
 const GRID_OFF_A = 1.5;       // «света нет» по плате — только если батарея реально разряжается сильнее 1,5 А
                               // (при 100% инвертор/балансировка тянут ~0,5–1 А и при свете — это не отключение)
 
@@ -154,21 +150,19 @@ function timeCell(b) { // ⏱ хватит ~16 ч  /  ⏱ полная ~1,5 ч
   const a = Math.abs(b.current);
   if (b.current < -GRID_OFF_A) {
     const usable = Math.max(0, b.remain_ah - (b.capacity_ah || 0) * RESERVE_SOC / 100); // до отключения инвертора, а не до нуля
-    if (b.avgW > 30 && b.voltage) return `⏱ хватит ${hours(usable * b.voltage / b.avgW * 3600)} <i>(по средней ${Math.round(b.avgW)} Вт)</i>`;
-    return `⏱ хватит ${hours(usable / a * 3600)}`;
+    const sec = b.avgW > 30 && b.voltage ? usable * b.voltage / b.avgW * 3600 : usable / a * 3600;
+    return `⏱ хватит до <b>${kyivTime((nowSec() + sec) * 1000)}</b> · ${hours(sec).replace("~", "")}`;
   }
-  if (b.current > 0.5 && b.capacity_ah && b.soc < 99) return `⏱ полная ${hours(Math.max(0, b.capacity_ah - b.remain_ah) / a * 3600)}`;
+  if (b.current > 0.5 && b.capacity_ah && b.soc < 99) { const sec = Math.max(0, b.capacity_ah - b.remain_ah) / a * 3600; return `⏱ полная к <b>${kyivTime((nowSec() + sec) * 1000)}</b> · ${hours(sec).replace("~", "")}`; }
   return null;
 }
 // ----- оформление «вариант B»: шапка + карточки -----
 const quote = rows => rows.length ? `<blockquote>${rows.join("\n")}</blockquote>` : "";
 // сообщение: шапка строками подряд, дальше карточки через пустую строку — чтобы текст не шёл сплошняком
 const msg = (head, ...cards) => [head.filter(Boolean).join("\n"), ...cards.filter(Boolean)].filter(Boolean).join("\n\n");
-const more = rows => rows.length ? `<blockquote expandable>${rows.join("\n")}</blockquote>` : "";
 const CHG = "🔺", DIS = "🔻";            // значки заряда / разряда
-const ICON_INV = "🎛️", ICON_BOARD = "📟";   // инвертор / плата у батареи
+const ICON_BOARD = "📟";   // плата у батареи
 function row(icon, label, value) { return `${icon}  ${value}`; }               // таблица: значок + цифры (подпись не выводим)
-function lrow(icon, label, value) { return `${icon}  ${label}  ${value}`; }    // с подписью (Связь, Подробнее)
 function lightHead(on, dur, verb) {
   if (on === null || on === undefined) return "⚪ <b>Свет: неизвестно</b>";
   const t = verb ? (on ? "Свет появился" : "Свет пропал") : (on ? "Свет есть" : "Света нет");
@@ -214,15 +208,6 @@ const BMS_ERRORS = {
 };
 const ERR_MASK = Object.keys(BMS_ERRORS).reduce((m, k) => m | (1 << Number(k)), 0) >>> 0;
 function errList(mask) { return Object.keys(BMS_ERRORS).filter(k => (mask >>> 0) & (1 << Number(k))).map(k => BMS_ERRORS[k]); }
-function cellsRows(b) { // 8 банок по 2 в строку, слабая ⬇️, сильная ⬆️
-  const c = (b.cells || []).filter(v => v > 0);
-  if (c.length < 2) return [];
-  const mn = Math.min(...c), mx = Math.max(...c), R = [];
-  const iMn = mx > mn ? c.indexOf(mn) : -1, iMx = mx > mn ? c.indexOf(mx) : -1; // по одной банке; если все равны — без пометок
-  const cell = i => `${i + 1}: ${f3(c[i])}${i === iMn ? "⬇️" : i === iMx ? "⬆️" : ""}`;
-  for (let i = 0; i < c.length; i += 2) R.push(`🧩  ${cell(i)}` + (i + 1 < c.length ? `   ${cell(i + 1)}` : ""));
-  return R;
-}
 const kwh = wh => `${f1(wh / 1000)} кВт·ч`;
 function kyivDay(ts = Date.now()) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" }).format(new Date(ts)); }
 async function enrich(env, b, st) { // средняя нагрузка за текущее отключение
@@ -232,18 +217,6 @@ async function enrich(env, b, st) { // средняя нагрузка за те
     if (h > 1 / 6) b.avgW = Math.max(0, b.st.tot_out - st.out.wh) / h;
   }
   return st;
-}
-function statsRows(b, st) {
-  const R = [];
-  const now = nowSec(), today = kyivDay();
-  const d = b.st && b.st.day === today ? b.st : null;
-  let off = st.off_day === today ? (st.off_sec || 0) : 0;
-  if (st.grid_on === false && st.since) off += now - st.since;
-  if (d || off) R.push(lrow("📅", "Сегодня", [d ? `🔺 ${kwh(d.in)}` : null, d ? `🔻 ${kwh(d.out)}` : null, off ? `без света ${fmtDuration(off)}` : null].filter(Boolean).join(" · ")));
-  const L = st.last;
-  if (L) R.push(lrow("🔌", "Прошлое отключение", `${fmtDuration(L.end - L.start)}` +
-    (L.soc0 != null && L.soc1 != null ? ` · ${Math.round(L.soc0)}% → ${Math.round(L.soc1)}%` : "") + (L.wh != null ? ` · ${kwh(L.wh)}` : "")));
-  return R;
 }
 // ---------- здоровье батареи: отчёт раз в месяц / каждые 10 циклов / по команде /health ----------
 async function healthAdd(env, wk) {
@@ -299,32 +272,11 @@ async function healthDaily(env) { // раз в день в 10:xx: итог ра�
   if (!h.rep) { h.rep = { t: nowSec(), cycles: b.cycles ?? null, month }; await env.STATE.put("health", JSON.stringify(h)); return; }
   const byCycles = b.cycles != null && h.rep.cycles != null && b.cycles - h.rep.cycles >= 10;
   if ((day1 && h.rep.month !== month) || byCycles) {
-    await tgSendAll(env, await healthText(env), NIGHT_SILENT);
+    await tgSendAll(env, await healthText(env), NIGHT_SILENT, undefined, "health");
     h.rep = { t: nowSec(), cycles: b.cycles ?? null, month };
     await env.STATE.put("health", JSON.stringify(h));
   }
 }
-async function batteryText(env) {
-  const now = nowSec();
-  const st = (await getState(env)) || {};
-  const head = lightHead(st.grid_on, st.since ? fmtDuration(now - st.since) : "");
-  const b = await getBms(env);
-  if (!b) return msg([head], quote(["🔋  Плата у батареи ещё не подключена"]));
-  if (b.online === false && b.age < BMS_STALE_MIN * 60)
-    return msg([head], quote([b.paused ? "⏸  <b>BMS у приложения JK</b>" : "❌  <b>Плата не видит BMS</b>",
-      b.paused ? "Плата подключится сама через несколько минут" : "Подробности — в 📡 Связь"]));
-  if (!b.fresh) return msg([head], quote([`⚠️  <b>Нет данных от платы ${fmtDuration(b.age)}</b>`, "Подробности — в 📡 Связь"]));
-  await enrich(env, b, st);
-  const tc = timeCell(b);
-  const sw = b.chg != null || b.dis != null ? lrow("🔓", "BMS", `заряд ${b.chg === false ? "❌" : "✅"} · разряд ${b.dis === false ? "❌" : "✅"}`) : null;
-  return msg([head, battHead(b), tc], quote(battTech(b)), quote(statsRows(b, st)),
-    more([`⚙️ <b>Подробнее</b>`, ...cellsRows(b), sw,
-          lrow("🕒", "Данные", `${fmtDuration(b.age)} назад`),
-          lrow("🛑", "Отключение", `инвертор при ${f1(INV_CUTOFF_V)} В (~${RESERVE_SOC}%)`),
-          b.cycles != null ? lrow("🔁", "Циклов", String(b.cycles)) : null].filter(Boolean)));
-}
-
-// Приём данных от ESP32 + умные оповещения по заряду
 async function bmsKey(env) { return (await sha1("bms-" + env.TG_TOKEN)).slice(0, 24); }
 async function handleBms(request, env) {
   if (request.headers.get("X-Key") !== await bmsKey(env)) return new Response("forbidden", { status: 403 });
@@ -351,7 +303,8 @@ async function handleBms(request, env) {
   // статистика энергии: плата шлёт Вт·ч с момента включения, бот копит по дням
   const today = kyivDay();
   const ps = prev.st || {};
-  const st = ps.day === today ? { ...ps } : { day: today, in: 0, out: 0, tot_out: ps.tot_out || 0, tot_in: ps.tot_in || 0 };
+  const st = ps.day === today ? { ...ps } : { day: today, in: 0, out: 0, tot_out: ps.tot_out || 0, tot_in: ps.tot_in || 0,
+    prev: ps.day ? { day: ps.day, in: ps.in || 0, out: ps.out || 0 } : null }; // вчерашние итоги — для приложения
   const din = d.e_in == null ? 0 : (prev.e_in != null && d.e_in >= prev.e_in ? d.e_in - prev.e_in : d.e_in);
   const dout = d.e_out == null ? 0 : (prev.e_out != null && d.e_out >= prev.e_out ? d.e_out - prev.e_out : d.e_out);
   b.st = st;
@@ -407,8 +360,8 @@ async function handleBms(request, env) {
                   : lvl <= 20 ? "🪫 <b>Батарея садится</b> — пора экономить" : `🔋 <b>Заряд батареи ${lvl}%</b>`;
       const st = await enrich(env, b);
       const lh = st.grid_on !== undefined ? lightHead(st.grid_on, st.since ? fmtDuration(now - st.since) : "") : null;
-      const fl = battFlowRow(b);
-      await tgSendAll(env, msg([title], [lh, battHead(b), timeCell(b)].filter(Boolean).join("\n"), fl ? quote([fl]) : null), lvl > 20 ? NIGHT_SILENT : undefined);
+      const fl = battFlowRow(b); let pl = null; try { pl = await progLine(env, { ...b, fresh: true }, st.grid_on); } catch (e) {}
+      await tgSendAll(env, msg([title], [lh, battHead(b), timeCell(b)].filter(Boolean).join("\n"), quote([fl, pl].filter(Boolean))), lvl > 20 ? NIGHT_SILENT : undefined, undefined, "soc");
     }
     // начало заряда: запоминаем, с какого % и когда начали (сбрасываем, если батарея снова пошла в разряд)
     if (b.current > 0.5 && !alerts.cs && soc < 100) { alerts.cs = { soc, at: now, wh: st.tot_in || 0 }; changed = true; }
@@ -426,7 +379,7 @@ async function handleBms(request, env) {
       }
       R.push(row("📦", "Ёмкость", `${Math.round(b.remain_ah ?? 0)} А·ч`), row("🔋", "Напряжение", `${f2(b.voltage ?? 0)} В`));
       delete alerts.cs;
-      await tgSendAll(env, msg(["✅ <b>Батарея заряжена</b>", `🔋 <b>100%</b>  ${bar(100)}`], quote(R)), SILENT);
+      await tgSendAll(env, msg(["✅ <b>Батарея заряжена</b>", `🔋 <b>100%</b>  ${bar(100)}`], quote(R)), SILENT, undefined, "full");
     }
     if (changed) await env.STATE.put("soc_alerts", JSON.stringify(alerts));
   }
@@ -445,14 +398,14 @@ async function handleBms(request, env) {
     const w = b.current != null ? Math.round(b.current * (b.voltage || 0)) : 0;
     const off = b.grid === false ? 1 : 0;
     b.h24.push([Math.round(now), Math.round(b.soc), w, off]);
-    while (b.h24.length && b.h24[0][0] < now - 86400) b.h24.shift();
+    while (b.h24.length && b.h24[0][0] < now - 2 * 86400) b.h24.shift(); // двое суток — для «Вчера» в приложении
     const hr = Math.floor(now / 3600) * 3600, last = b.h7[b.h7.length - 1];
     if (last && last[0] === hr) { last[1] = Math.round(b.soc); last[2] += Math.round(dout); last[3] += Math.round(din); last[4] = last[4] || off; }
     else b.h7.push([hr, Math.round(b.soc), Math.round(dout), Math.round(din), off]);
     while (b.h7.length && b.h7[0][0] < hr - 7 * 86400) b.h7.shift();
   }
   if (saving) {
-    if (prev.lost) await tgSendAll(env, msg([`${ICON_BOARD} <b>Плата у батареи снова на связи</b>`], quote([row("⏳", "", `не было данных ${fmtDuration(now - prev.at)}`)])), SILENT);
+    if (prev.lost) await tgSendAll(env, msg([`${ICON_BOARD} <b>Плата у батареи снова на связи</b>`], quote([row("⏳", "", `не было данных ${fmtDuration(now - prev.at)}`)])), SILENT, undefined, "link");
     await env.STATE.put("bms", JSON.stringify(b));
   }
   const update = await fwCheck(env, b.fw);
@@ -519,7 +472,7 @@ async function checkBmsLink(env) {
     const link = (await env.STATE.get("link", "json")) || {};
     await tgSendAll(env, msg([`⚠️ <b>Нет данных от платы у батареи</b> · ${fmtDuration(age)}`],
       quote(link.lost ? ["☁️  SmartESS тоже молчит — скорее всего, дома нет интернета"]
-                      : ["📟  Проверьте, что плата включена и ловит Wi‑Fi", "💡  Свет пока определяется по SmartESS · до 15 мин"])), NIGHT_SILENT);
+                      : ["📟  Проверьте, что плата включена и ловит Wi‑Fi", "💡  Свет пока определяется по SmartESS · до 15 мин"])), NIGHT_SILENT, undefined, "link");
   }
 }
 
@@ -557,23 +510,33 @@ async function deferSends(env, fn) {
   for (const a of e.__q) await tgSendAll(env, ...a);
   return res;
 }
-async function tgSendAll(env, text, mode, kb) {
-  if (env.__q) { env.__q.push([text, mode, kb]); return 1; }
-  let ok = 0;
-  const quiet = mode === SILENT || (mode === NIGHT_SILENT && isNight());
+// kind — тип оповещения (soc, full, dtek, link, health): каждый может выключить его у себя в мини-приложении.
+// Без kind (свет, аварии BMS) — приходит всем всегда.
+const appBtn = env => env.WORKER_URL ? [{ text: "📱 Открыть", web_app: { url: env.WORKER_URL + "/app" } }] : [];
+const openKb = env => env.WORKER_URL ? { inline_keyboard: [appBtn(env)] } : undefined;
+async function tgSendAll(env, text, mode, kb, kind) {
+  if (env.__q) { env.__q.push([text, mode, kb, kind]); return 1; }
+  const prefs = (await env.STATE.get("notif", "json")) || {};
+  let ok = 0, sent = 0;
   for (const id of chatIds(env)) {
-    const r = await tg(env, "sendMessage", { chat_id: id, text, parse_mode: "HTML", reply_markup: kb || KEYBOARD, disable_notification: quiet });
+    const p = prefs[id] || {};
+    if (kind && p[kind] === false) continue;
+    const quiet = mode === SILENT || (mode === NIGHT_SILENT && isNight() && p.night !== false);
+    sent++;
+    const r = await tg(env, "sendMessage", { chat_id: id, text, parse_mode: "HTML", reply_markup: kb || openKb(env), disable_notification: quiet });
     if (r.ok) ok++; else console.log(`Telegram не принял сообщение для ${id}: ${await r.text()}`);
   }
-  if (!ok) throw new Error("Telegram не принял сообщение — проверьте TG_TOKEN и TG_CHAT_ID");
+  if (sent && !ok) throw new Error("Telegram не принял сообщение — проверьте TG_TOKEN и TG_CHAT_ID");
 }
 async function webhookSecret(env) { return (await sha1("pw-" + env.TG_TOKEN)).slice(0, 32); }
 async function ensureWebhook(env) {
   if (!env.WORKER_URL) return;
   const want = env.WORKER_URL + "/tg";
-  const ver = want + "|v2";
+  const ver = want + "|v3";
   if ((await env.STATE.get("webhook")) === ver) return;
   const r = await tg(env, "setWebhook", { url: want, secret_token: await webhookSecret(env), allowed_updates: ["message", "callback_query"] });
+  // кнопка «📱 Открыть» слева от поля ввода — открывает мини-приложение
+  await tg(env, "setChatMenuButton", { menu_button: { type: "web_app", text: "📱 Открыть", web_app: { url: env.WORKER_URL + "/app" } } });
   if (r.ok) await env.STATE.put("webhook", ver); else console.log("setWebhook: " + await r.text());
 }
 
@@ -607,14 +570,36 @@ async function setGrid(env, gridOn, volts, source, bmsData) {
   // не шлём ничего: без сохранённого состояния сообщение повторялось бы при каждой проверке
   try { await env.STATE.put("state", JSON.stringify(next)); }
   catch (e) { console.log("state: " + e.message); return; }
-  await tgSendAll(env, gridMsg(gridOn, kyivTime(), dur, b, volts, last), undefined, gridKb(gridOn, now));
+  let pl = null; try { pl = await progLine(env, b, gridOn); } catch (e) { console.log("prog: " + e.message); }
+  await tgSendAll(env, gridMsg(gridOn, kyivTime(), dur, b, volts, last, pl), undefined, gridKb(gridOn, now, env));
 }
-function gridMsg(gridOn, time, dur, b, volts, last) {
+// 📅 строка прогноза: когда по графику вернут свет и сколько останется / следующее отключение
+async function progLine(env, b, gridOn) {
+  const d = await env.STATE.get("dtek", "json");
+  if (!d) return null;
+  const now = nowSec(), today = kyivDay(), p = kyivTime().split(":"), nm = Number(p[0]) * 60 + Number(p[1]);
+  const r = d.days[today] || [];
+  if (gridOn === false) {
+    const cur = r.find(([a, e]) => a <= nm && nm < e);
+    if (!cur) return row("📅", "", "отключение вне графика ДТЭК");
+    let tail = "";
+    if (b && b.fresh && b.capacity_ah && b.voltage) {
+      const W = b.avgW > 30 ? b.avgW : Math.abs(b.current || 0) * b.voltage;
+      if (W > 30) { const end = b.soc - W * (cur[1] - nm) / 60 / (b.capacity_ah * b.voltage) * 100; tail = end >= RESERVE_SOC ? ` · прогноз остатка батареи ~${Math.round(end)}%` : " · батареи может не хватить"; }
+    }
+    return row("📅", "", `по графику включение в ${hm(cur[1])}${tail}`);
+  }
+  let nx = r.find(([a]) => a > nm), tom = "";
+  if (!nx) { const t = Object.keys(d.days).filter(x => x > today).sort()[0]; if (t && d.days[t].length) { nx = d.days[t][0]; tom = " завтра"; } }
+  return nx ? row("📅", "", `следующее по графику${tom} ${hm(nx[0])} – ${hm(nx[1])}`) : null;
+}
+function gridMsg(gridOn, time, dur, b, volts, last, pl) {
   const fresh = b && b.fresh;
   const R = [row("⏳", "", (gridOn ? "не было " : "был ") + dur)];
   if (gridOn && volts) R.push(row("⚡", "Сеть", `${Math.round(volts)} В`));
   if (fresh) { const fl = battFlowRow(b); if (fl) R.push(fl); }
-  if (last && last.soc0 != null && last.soc1 != null) R.push(row("🔋", "", `${Math.round(last.soc0)}% → ${Math.round(last.soc1)}%` + (last.wh != null ? ` · ушло ${kwh(last.wh)}` : "")));
+  if (last && last.soc0 != null && last.soc1 != null) R.push(row("🔋", "", `${Math.round(last.soc0)}% → ${Math.round(last.soc1)}%` + (last.wh != null ? ` · потрачено ${kwh(last.wh)}` : "")));
+  if (pl) R.push(pl);
   return msg([lightHead(gridOn, time, true), fresh ? battHead(b) : null, fresh ? timeCell(b) : null], quote(R));
 }
 async function espIsPrimary(env, b) { // b можно передать, чтобы не читать KV повторно
@@ -639,14 +624,14 @@ async function check(env) {
   let linkChanged = false;
   if (ts && ts !== link.ts && (link.lost || now - (link.saved || 0) >= LINK_SAVE_SEC)) {
     if (link.lost) {
-      await tgSendAll(env, msg([`✅ <b>SmartESS снова на связи</b> · ${kyivTime()}`], quote([row("⏳", "", `не было данных ${fmtDuration(now - link.seen)}`)])), SILENT);
+      await tgSendAll(env, msg([`✅ <b>SmartESS снова на связи</b> · ${kyivTime()}`], quote([row("⏳", "", `не было данных ${fmtDuration(now - link.seen)}`)])), SILENT, undefined, "link");
     }
     link.ts = ts; link.seen = now; link.saved = now; link.lost = false; linkChanged = true;
   } else if (!link.lost && (!ts || ts === link.ts) && now - link.seen > STALE_MIN * 60) {
     const viaBoard = await espIsPrimary(env);
     await tgSendAll(env, msg([`⚠️ <b>Нет данных от инвертора (SmartESS)</b> · ${fmtDuration(now - link.seen)}`],
       quote(viaBoard ? ["💡  Свет определяется по плате · ~30 сек"]
-                     : ["📟  Плата тоже молчит — скорее всего, дома нет интернета", "Пока связи нет, о свете бот сообщить не сможет"])), viaBoard ? NIGHT_SILENT : undefined);
+                     : ["📟  Плата тоже молчит — скорее всего, дома нет интернета", "Пока связи нет, о свете бот сообщить не сможет"])), viaBoard ? NIGHT_SILENT : undefined, undefined, viaBoard ? "link" : undefined);
     link.lost = true; linkChanged = true;
   }
   if (linkChanged) try { await env.STATE.put("link", JSON.stringify(link)); }
@@ -679,77 +664,10 @@ function modeText(points) {
   if (m.includes("fault")) return "⚠️ ошибка";
   return m ? m : null;
 }
-async function statusText(env) {
-  const now = nowSec();
-  const state = (await getState(env)) || {};
-  let points = null, err = null;
-  try { points = await readInverter(env); } catch (e) { err = e.message; }
-  const b = await getBms(env);
-  const on = state.grid_on !== undefined ? state.grid_on
-           : (points ? (findGridVoltage(points) ?? 0) >= MIN_VOLTAGE : null);
-  const head = [lightHead(on, state.since ? fmtDuration(now - state.since) : "")], out = [];
-  const fresh = b && b.fresh;
-  if (fresh) {
-    await enrich(env, b, state);
-    head.push(battHead(b), timeCell(b));
-  } else if (points) {
-    const bv = num(points, "Battery voltage");
-    const chg = num(points, "Battery charging current"), dis = num(points, "Battery discharge current");
-    const flow = dis ? `${DIS} −${f1(dis)} А` : (chg ? `${CHG} +${f1(chg)} А` : "⏸ 0 А");
-    if (bv !== null) head.push(`🔋 <b>${f1(bv)} В</b> · ${flow}`);
-  }
-  if (points) {
-    const volts = findGridVoltage(points);
-    const load = num(points, "AC output active power"), pct = num(points, "Output load percent");
-    const outV = num(points, "AC output voltage"), outF = num(points, "AC output frequency");
-    const g = [];
-    g.push(row("⚡", "Сеть", volts !== null && volts >= MIN_VOLTAGE ? Math.round(volts) + " В" : "нет"));
-    if (load !== null) g.push(row("🏠", "Нагрузка", `${Math.round(load)} Вт` + (pct !== null ? ` · ${Math.round(pct)}%` : "")));
-    if (outV !== null) g.push(row("🔌", "Выход", `${Math.round(outV)} В` + (outF ? ` · ${Math.round(outF)} Гц` : "")));
-    const pv = num(points, "PV Charging power"); if (pv) g.push(row("☀️", "Солнце", `${Math.round(pv)} Вт`));
-    out.push(quote(g));
-  } else if (err) out.push(quote([lrow("⚠️", "SmartESS", esc(err))]));
-  const m = ["⚙️ <b>Подробнее</b>"];
-  if (points) {
-    const md = modeText(points);
-    if (md) m.push(lrow(md === "от сети" ? "🗼" : md === "от батареи" ? "🔋" : "🔄", "Режим", esc(md)));
-  }
-  m.push(lrow("💡", "Свет", lightSrc(await espIsPrimary(env, b))));
-  const dd = [points ? `инвертор ${esc(hhmm(val(points, "Timestamp")))}` : null, b && b.at ? `плата ${fmtDuration(b.age)} назад` : null].filter(Boolean);
-  if (dd.length) m.push(lrow("🕒", "Данные", dd.join(" · ")));
-  if (fresh && b.cycles != null) m.push(lrow("🔁", "Циклов", String(b.cycles)));
-  out.push(more(m));
-  return msg(head, ...out);
-}
-
-function rssiText(r) { return r == null ? "?" : r >= -67 ? "отличный" : r >= -75 ? "хороший" : r >= -85 ? "слабый" : "очень слабый"; }
-function lightSrc(esp) { return esp ? "определяется по плате · ~30 сек" : "определяется по SmartESS · до 15 мин"; }
 function hhmm(ts) { const m = String(ts || "").match(/(\d{1,2}:\d{2})(:\d{2})?\s*$/); return m ? m[1] : "?"; }
-async function linkText(env) {
-  const now = nowSec();
-  const link = (await env.STATE.get("link", "json")) || {};
-  let pts = null;
-  try { pts = await readInverter(env); } catch (e) {}
-  const rows = [lrow("☁️", "Облако SmartESS", pts ? "✅ отвечает" : "❌ не отвечает")];
-  if (link.lost) rows.push(lrow(ICON_INV, "Инвертор → облако", `❌ молчит ${fmtDuration(now - link.seen)}`));
-  else if (pts) rows.push(lrow(ICON_INV, "Инвертор → облако", `✅ данные ${esc(hhmm(val(pts, "Timestamp")))}`));
-  const b = await getBms(env);
-  const boardAlive = b && b.age < BMS_STALE_MIN * 60;
-  rows.push(lrow(ICON_BOARD, "Плата → Wi‑Fi", !b ? "⚪ не подключена"
-    : boardAlive ? `✅ ${b.rssi ?? "?"} dBm · ${rssiText(b.rssi)}` : `❌ молчит ${fmtDuration(b.age)}`));
-  if (b) rows.push(lrow("🔷", "Плата → BMS", !boardAlive ? "❔ неизвестно"
-    : b.online !== false ? "✅ Bluetooth на связи" : b.paused ? "⏸ отпущена для приложения JK" : "❌ не видит BMS"));
-  rows.push(lrow("🤖", "Бот", "✅ проверка раз в минуту"));
-  return msg([`📡 <b>Связь</b>`], quote(rows), quote([lrow("💡", "Свет", lightSrc(await espIsPrimary(env, b)))]));
-}
-
-// кнопка «🔄 Обновить» под Состоянием / Батареей / Связью — обновляет то же сообщение
-const VIEWS = { status: statusText, battery: batteryText, link: linkText };
-const refreshKb = v => ({ inline_keyboard: [[{ text: "🔄 Обновить", callback_data: "r:" + v }],
-  ...(v === "battery" ? [[{ text: "📈 График", callback_data: "chart:d" }, { text: "🩺 Здоровье", callback_data: "health" }]] : [])] });
 const nowHMS = () => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date());
 // 🔄 под сообщением «Свет пропал/появился»: заголовок события не трогаем, обновляем только «что сейчас»
-const gridKb = (on, at) => ({ inline_keyboard: [[{ text: "🔄 Что сейчас", callback_data: `g:${on ? 1 : 0}:${Math.round(at)}` }]] });
+const gridKb = (on, at, env) => ({ inline_keyboard: [[{ text: "🔄 Что сейчас", callback_data: `g:${on ? 1 : 0}:${Math.round(at)}` }, ...(env ? appBtn(env) : [])]] });
 async function gridLive(env, on, at) {
   const now = nowSec(), st = (await getState(env)) || {};
   const b = await getBms(env);
@@ -761,75 +679,130 @@ async function gridLive(env, on, at) {
   if (fresh) { const fl = battFlowRow(b); if (fl) R.push(fl); }
   return msg([lightHead(on, kyivTime(at * 1000), true), fresh ? battHead(b) : null, fresh ? timeCell(b) : null], quote(R)) + `\n\n<i>🔄 обновлено ${nowHMS()}</i>`;
 }
-// ---------- графики (картинку рисует QuickChart, бот отправляет её в чат) ----------
-const chartKb = { inline_keyboard: [[{ text: "📈 Сутки", callback_data: "chart:d" }, { text: "📊 Неделя", callback_data: "chart:w" }]] };
-function tHM(t) { return kyivTime(t * 1000); }
-function dayLabel(t) { return new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", weekday: "short", day: "numeric" }).format(new Date(t * 1000)); }
-async function chartPng(cfg) {
-  const r = await fetch("https://quickchart.io/chart", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ version: "4", width: 900, height: 500, devicePixelRatio: 2, backgroundColor: "white", format: "png", chart: cfg }) });
-  if (!r.ok) throw new Error("QuickChart " + r.status);
-  return r.arrayBuffer();
+// ---------- график отключений ДТЭК ----------
+// В файле: fact.data = { <полночь по Киеву, unix>: { "GPV2.1": { "1": "yes" | "no" | "first" | "second", ... "24": ... } } }
+// "1" — час 00:00–01:00; first — нет света первые 30 мин, second — последние 30 мин.
+function dtekSlots(hours) { // → 48 получасов: 1 = нет света по графику
+  const s = [];
+  for (let h = 1; h <= 24; h++) {
+    const v = String((hours || {})[h] ?? (hours || {})[String(h)] ?? "yes").toLowerCase();
+    s.push(v === "no" || v === "first" ? 1 : 0, v === "no" || v === "second" ? 1 : 0);
+  }
+  return s;
 }
-function chartConfig(labels, sets, yRight, xTicks) {
-  return {
-    type: "bar", data: { labels, datasets: sets },
-    options: {
-      animation: false, plugins: { legend: { position: "bottom", labels: { boxWidth: 14, font: { size: 14 } } } },
-      scales: {
-        x: { stacked: true, grid: { display: false }, ticks: xTicks ? { maxTicksLimit: xTicks, maxRotation: 0, font: { size: 13 } } : { autoSkip: false, maxRotation: 0, font: { size: 13 } } },
-        soc: { position: "left", min: 0, max: 100, title: { display: true, text: "Заряд, %" }, ticks: { stepSize: 20 } },
-        p: { position: "right", stacked: true, title: { display: true, text: yRight }, grid: { display: false } },
-      },
-    },
-  };
+function dtekRanges(slots) { // [[минута начала, минута конца], ...]
+  const r = [];
+  slots.forEach((v, i) => { if (!v) return; const last = r[r.length - 1]; if (last && last[1] === i * 30) last[1] += 30; else r.push([i * 30, i * 30 + 30]); });
+  return r;
 }
-async function chartDay(env) {
-  const b = await getBms(env), h = (b && b.h24) || [];
-  if (h.length < 3) return null;
-  const labels = h.map(x => tHM(x[0]));
-  const offSec = h.reduce((a, x, i) => a + (x[3] && i ? x[0] - h[i - 1][0] : 0), 0);
-  const outages = h.filter((x, i) => x[3] && (!i || !h[i - 1][3])).length;
-  const cfg = chartConfig(labels, [
-    { type: "bar", label: "Нет света", yAxisID: "soc", data: h.map(x => x[3] ? 100 : null), backgroundColor: "rgba(120,120,120,0.18)", barPercentage: 1, categoryPercentage: 1, order: 3 },
-    { type: "line", label: "Заряд %", yAxisID: "soc", data: h.map(x => x[1]), borderColor: "#2a7de1", borderWidth: 3, pointRadius: 0, tension: 0.3, order: 1 },
-    { type: "bar", label: "Разряд, Вт", yAxisID: "p", data: h.map(x => x[2] < 0 ? -x[2] : 0), backgroundColor: "rgba(220,60,60,0.75)", order: 2 },
-    { type: "bar", label: "Заряд, Вт", yAxisID: "p", data: h.map(x => x[2] > 0 ? x[2] : 0), backgroundColor: "rgba(60,170,90,0.6)", order: 2 },
-  ], "Мощность, Вт", 8);
-  const st = b && b.st && b.st.day === kyivDay() ? b.st : {}; // итоги только за сегодня (после полуночи — с нуля)
-  const cap = msg(["📈 <b>Батарея за сутки</b>"], quote([
-    row(DIS, "", `ушло ${kwh(st.out || 0)} · ${CHG} пришло ${kwh(st.in || 0)} (за сегодня)`),
-    outages ? row("🔴", "", `без света ${fmtDuration(offSec)} · отключений: ${outages}`) : row("🟢", "", "отключений не было"),
-  ]));
-  return { png: await chartPng(cfg), cap };
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const hrs = m => `${f1(m / 60)} ч`;
+async function dtekFetch(group = DTEK_GROUP) {
+  const r = await fetch(DTEK_URL, { headers: { "User-Agent": "power-watch" }, cf: { cacheTtl: 120 } });
+  if (!r.ok) throw new Error("ДТЭК " + r.status);
+  const j = await r.json(), data = (j.fact && j.fact.data) || {}, days = {}, all = new Set();
+  for (const [ts, groups] of Object.entries(data)) {
+    Object.keys(groups || {}).forEach(k => all.add(k.replace(/^GPV/, ""))); // список групп берём из самого графика — сколько их, столько и покажем
+    const g = groups && (groups["GPV" + group] || groups[group]);
+    if (g) days[kyivDay(Number(ts) * 1000 + 3 * 3600e3)] = dtekRanges(dtekSlots(g)); // +3 ч — на случай перехода времени
+  }
+  const groups = [...all].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  return { days, groups, upd: (j.fact && j.fact.update) || j.lastUpdated || null };
 }
-async function chartWeek(env) {
-  const b = await getBms(env), h = (b && b.h7) || [];
-  if (h.length < 3) return null;
-  const labels = h.map(x => tHM(x[0]).startsWith("00") ? dayLabel(x[0]) : "");
-  const days = {};
-  for (const x of h) { const d = kyivDay(x[0] * 1000); days[d] = days[d] || { o: 0, i: 0, off: 0 }; days[d].o += x[2]; days[d].i += x[3]; days[d].off += x[4]; }
-  const cfg = chartConfig(labels, [
-    { type: "bar", label: "Нет света", yAxisID: "soc", data: h.map(x => x[4] ? 100 : null), backgroundColor: "rgba(120,120,120,0.18)", barPercentage: 1, categoryPercentage: 1, order: 3 },
-    { type: "line", label: "Заряд %", yAxisID: "soc", data: h.map(x => x[1]), borderColor: "#2a7de1", borderWidth: 2, pointRadius: 0, tension: 0.3, order: 1 },
-    { type: "bar", label: "Ушло, Вт·ч", yAxisID: "p", data: h.map(x => x[2]), backgroundColor: "rgba(220,60,60,0.75)", order: 2 },
-    { type: "bar", label: "Пришло, Вт·ч", yAxisID: "p", data: h.map(x => x[3]), backgroundColor: "rgba(60,170,90,0.6)", order: 2 },
-  ], "Энергия за час, Вт·ч", 0);
-  const R = Object.entries(days).slice(-7).map(([d, v]) =>
-    row(dayLabel(Date.parse(d + "T12:00:00Z") / 1000), "", `${DIS} ${kwh(v.o)}  ${CHG} ${kwh(v.i)}` + (v.off ? `  🔴 ~${v.off} ч` : "")));
-  return { png: await chartPng(cfg), cap: msg(["📊 <b>Батарея за неделю</b>"], quote(R)) };
+function dayTitle(day) { return new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", weekday: "long", day: "numeric", month: "long" }).format(new Date(day + "T12:00:00Z")); }
+function dtekDayText(day, ranges) {
+  const off = ranges.reduce((a, x) => a + x[1] - x[0], 0);
+  const t = dayTitle(day);
+  const head = `<b>${t[0].toUpperCase() + t.slice(1)}</b> · ` + (off ? `без света ${hrs(off)}` : "свет весь день");
+  return [head, ranges.length ? quote(ranges.map(([a, b]) => `🔴  ${hm(a)} – ${hm(b)} · ${hrs(b - a)}`)) : null].filter(Boolean).join("\n");
 }
-async function sendChart(env, chat, kind) {
-  let c = null;
-  try { c = kind === "w" ? await chartWeek(env) : await chartDay(env); }
-  catch (e) { console.log("chart: " + e.message); await tg(env, "sendMessage", { chat_id: chat, text: "Не получилось нарисовать график, попробуйте позже" }); return; }
-  if (!c) { await tg(env, "sendMessage", { chat_id: chat, text: "Данных для графика пока мало — история копится с момента обновления бота (нужно хотя бы полчаса, для недели — несколько часов)" }); return; }
-  const fd = new FormData();
-  fd.append("chat_id", chat); fd.append("caption", c.cap); fd.append("parse_mode", "HTML");
-  fd.append("reply_markup", JSON.stringify(chartKb));
-  fd.append("photo", new Blob([c.png], { type: "image/png" }), "chart.png");
-  const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendPhoto`, { method: "POST", body: fd });
-  if (!r.ok) console.log("sendPhoto: " + await r.text());
+async function dtekCheck(env) {
+  const prev = (await env.STATE.get("dtek", "json")) || { days: {} };
+  const G = prev.group || DTEK_GROUP;
+  const { days, groups, upd } = await dtekFetch(G);
+  const today = kyivDay();
+  const changed = [], added = [];
+  for (const [day, r] of Object.entries(days)) {
+    if (day < today) continue;
+    const old = prev.days[day];
+    if (!old) added.push(day); else if (JSON.stringify(old) !== JSON.stringify(r)) changed.push(day);
+  }
+  const yday = kyivDay((nowSec() - 86400) * 1000);
+  const keep = Object.fromEntries(Object.entries({ ...prev.days, ...days }).filter(([d]) => d >= yday)); // вчера — для приложения
+  const lost = groups.length > 0 && !groups.includes(G); // ДТЭК перекроил группы, нашей больше нет
+  const same = JSON.stringify(keep) === JSON.stringify(prev.days) && JSON.stringify(groups) === JSON.stringify(prev.groups || []) && !!lost === !!prev.lost;
+  if (same) return;
+  await env.STATE.put("dtek", JSON.stringify({ group: G, groups, lost, days: keep, upd, at: nowSec() }));
+  if (lost && !prev.lost && prev.at) await tgSendAll(env, msg([`⚠️ <b>Группы ${G} больше нет в графике ДТЭК</b>`], quote(["Похоже, ДТЭК поменял группы", "📱 Выбери свою новую группу в приложении → «Группа ДТЭК»"])));
+  if (!prev.at) return; // первый запуск — без сообщений
+  for (const day of [...changed, ...added].sort()) {
+    const ch = changed.includes(day);
+    const head = ch ? `🔄 <b>Изменился график ДТЭК</b> · группа ${G}` : `📅 <b>Новый график ДТЭК</b> · группа ${G}`;
+    const was = ch ? `<i>было: ${prev.days[day].length ? prev.days[day].map(([a, b]) => `${hm(a)}–${hm(b)}`).join(", ") : "свет весь день"}</i>` : null;
+    const text = msg([head], dtekDayText(day, keep[day]), was);
+    // картинкой — сразу, не откладывая (сообщения о графике повторяться не могут: состояние уже записано выше)
+    const png = await screenshot(env, dtekCardHtml(day, keep[day], ch ? prev.days[day] : null, G, ch ? "🔄 Изменился график ДТЭК" : "📅 Новый график ДТЭК"));
+    const base = env.__q ? Object.getPrototypeOf(env) : env;
+    if (png && await tgPhotoAll(base, png, text.length <= 1000 ? text : msg([head], was), NIGHT_SILENT, "dtek")) continue;
+    await tgSendAll(env, text, NIGHT_SILENT, undefined, "dtek");
+  }
+}
+// ---------- карточка графика ДТЭК картинкой (встроенный браузер Cloudflare, ~3 сек на снимок) ----------
+const slotsOf = r => { const s = new Array(48).fill(0); (r || []).forEach(([a, b]) => { for (let m = a; m < b; m += 30) s[m / 30] = 1; }); return s; };
+function dtekCardHtml(day, ranges, old, group, head) {
+  const S = slotsOf(ranges), O = old ? slotsOf(old) : null, off = ranges.reduce((a, x) => a + x[1] - x[0], 0);
+  const t = dayTitle(day), title = t[0].toUpperCase() + t.slice(1);
+  const ch = i => O && O[i] !== S[i];
+  const col = i => ch(i) ? "#ffb547" : S[i] ? "#ff5a5f" : "#3ecf7a";
+  let cells = "";
+  for (let h = 0; h < 24; h++) cells += `<div class=c><i style="background:${col(2 * h)}"></i><i style="background:${col(2 * h + 1)}"></i></div>`;
+  const rows = ranges.map(([a, b]) => {
+    const changed = O && S.slice(a / 30, b / 30).some((v, k) => ch(a / 30 + k));
+    const was = changed ? (old || []).filter(([x, y]) => x < b && y > a).map(([x, y]) => `${hm(x)}–${hm(y)}`).join(", ") : "";
+    return `<div class="r${changed ? " ch" : ""}"><b>${hm(a)} – ${hm(b)}</b><em>${hrs(b - a)}</em>${changed ? `<small>${was ? "было " + was : "новое отключение"}</small>` : ""}</div>`;
+  }).join("") || `<div class="r ok"><b>Свет весь день</b></div>`;
+  const on = []; let st = 0; ranges.forEach(([a, b]) => { if (a > st) on.push([st, a]); st = b; }); if (st < 1440) on.push([st, 1440]);
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0}body{width:600px;background:#0f2233;color:#e9f1f7;font:16px/1.35 Inter,"Segoe UI",Roboto,Arial,sans-serif;padding:28px}
+.h{color:#ffb547;font-weight:700;font-size:17px}.t{font-size:32px;font-weight:800;margin:4px 0 18px}
+.top{display:flex;align-items:center;background:#17324a;border-radius:18px;padding:16px 22px;gap:22px}
+.top span{display:block;color:#8fa6b8;font-size:13px;font-weight:600}.g{font-size:46px;font-weight:800;margin-right:auto}.n{font-size:30px;font-weight:800;color:#ff5a5f}.n.o{color:#8fa6b8}
+.cells{display:grid;grid-template-columns:repeat(24,1fr);gap:4px;margin:20px 0 6px}.c{height:30px;border-radius:5px;display:flex;overflow:hidden}.c i{flex:1}
+.tk{display:flex;justify-content:space-between;color:#8fa6b8;font-size:13px;margin-bottom:18px}
+.l{font-weight:700;margin:14px 0 8px}.r{display:flex;flex-wrap:wrap;justify-content:space-between;background:#3a2a33;border-radius:14px;padding:14px 20px;margin-bottom:8px}
+.r b{font-size:26px}.r em{font-style:normal;font-weight:700;color:#ff5a5f;font-size:18px;align-self:center}.r small{width:100%;color:#ffb547;font-size:14px;margin-top:2px}
+.r.ch{background:#4a3a22}.r.ch em{color:#ffb547}.r.ok{background:#1f4a3a}
+.on{background:#1f4a3a;border-radius:14px;padding:12px 20px;font-weight:700;font-size:20px;margin-bottom:8px}
+</style></head><body><div class=h>${esc(head)}</div><div class=t>${esc(title)}</div>
+<div class=top><div style="flex:1"><span>ГРУППА</span><div class=g>${esc(group)}</div></div><div><span>Без света</span><div class=n>${hrs(off)}</div></div>${old ? `<div><span>было</span><div class="n o">${hrs(old.reduce((a, x) => a + x[1] - x[0], 0))}</div></div>` : ""}</div>
+<div class=cells>${cells}</div><div class=tk>${[0, 3, 6, 9, 12, 15, 18, 21, 24].map(x => `<span>${String(x).padStart(2, "0")}</span>`).join("")}</div>
+<div class=l>Света не будет</div>${rows}
+<div class=l>Свет есть</div>${on.map(([a, b]) => `<div class=on>${hm(a)} – ${hm(b)}</div>`).join("")}</body></html>`;
+}
+async function screenshot(env, html) { // PNG или null, если браузера нет / кончились минуты на сегодня
+  if (!env.BROWSER || !env.BROWSER.quickAction) return null;
+  try {
+    const r = await env.BROWSER.quickAction("screenshot", { html, viewport: { width: 600, height: 400, deviceScaleFactor: 2 }, screenshotOptions: { fullPage: true, type: "png" } });
+    if (r instanceof Response) { if (!r.ok) throw new Error("browser " + r.status + " " + (await r.text()).slice(0, 200)); return await r.arrayBuffer(); }
+    return r && r.byteLength ? r : null;
+  } catch (e) { console.log("screenshot: " + e.message); return null; }
+}
+async function tgPhotoAll(env, png, caption, mode, kind, onlyChat) { // картинка всем (с учётом настроек), подпись HTML
+  const prefs = (await env.STATE.get("notif", "json")) || {};
+  let ok = 0, sent = 0;
+  for (const id of onlyChat ? [onlyChat] : chatIds(env)) {
+    const p = prefs[id] || {};
+    if (!onlyChat && kind && p[kind] === false) continue;
+    sent++;
+    const fd = new FormData();
+    fd.append("chat_id", id); fd.append("caption", caption); fd.append("parse_mode", "HTML");
+    fd.append("disable_notification", String(mode === SILENT || (mode === NIGHT_SILENT && isNight() && p.night !== false)));
+    const kb = openKb(env); if (kb) fd.append("reply_markup", JSON.stringify(kb));
+    fd.append("photo", new Blob([png], { type: "image/png" }), "dtek.png");
+    const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendPhoto`, { method: "POST", body: fd });
+    if (r.ok) ok++; else console.log("sendPhoto: " + await r.text());
+  }
+  return !sent || ok > 0;
 }
 async function handleCallback(env, cq) {
   const chat = String(cq.message?.chat?.id || "");
@@ -842,29 +815,15 @@ async function handleCallback(env, cq) {
     await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Плата обновится в течение 1–2 минут" });
     return;
   }
-  if (cq.data === "chart:d" || cq.data === "chart:w") {
-    await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Рисую график…" });
-    await sendChart(env, chat, cq.data.slice(6));
-    return;
-  }
-  if (cq.data === "health") {
-    await tg(env, "sendMessage", { chat_id: chat, text: await healthText(env), parse_mode: "HTML" });
-    await tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
-    return;
-  }
   const g = String(cq.data || "").match(/^g:([01]):(\d+)$/);
   if (g) {
     const on = g[1] === "1", at = Number(g[2]);
     await tg(env, "editMessageText", { chat_id: chat, message_id: cq.message.message_id, parse_mode: "HTML",
-      text: await gridLive(env, on, at), reply_markup: gridKb(on, at) });
+      text: await gridLive(env, on, at), reply_markup: gridKb(on, at, env) });
     await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Обновлено" });
     return;
   }
-  const v = String(cq.data || "").startsWith("r:") ? cq.data.slice(2) : null;
-  if (!VIEWS[v]) { await tg(env, "answerCallbackQuery", { callback_query_id: cq.id }); return; } // старые кнопки
-  await tg(env, "editMessageText", { chat_id: chat, message_id: cq.message.message_id, parse_mode: "HTML",
-    text: (await VIEWS[v](env)) + `\n\n<i>🔄 обновлено ${nowHMS()}</i>`, reply_markup: refreshKb(v) });
-  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "Обновлено" });
+  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id }); // старые кнопки
 }
 
 async function handleTelegram(request, env) {
@@ -878,30 +837,109 @@ async function handleTelegram(request, env) {
   const chat = String(um.chat.id);
   if (!chatIds(env).includes(chat)) return new Response("ok"); // чужим не отвечаем
   const text = (um.text || "").trim();
-  let reply, view = null;
-  if (text === BTN_STATUS || text === "/status") view = "status";
-  else if (text === BTN_LINK || text === "/link") view = "link";
-  else if (text === BTN_BATTERY || text === "/battery") view = "battery";
-  if (view) {
-    await tg(env, "sendMessage", { chat_id: chat, text: await VIEWS[view](env), parse_mode: "HTML", reply_markup: refreshKb(view) });
-    return new Response("ok");
+  // всё остальное — в мини-приложении; здесь только служебные команды
+  let reply, kb = openKb(env);
+  if (text === "/update") { const f = await fwText(env); reply = f.text; kb = f.kb || kb; }
+  else if (text === "/health") reply = await healthText(env);
+  else if (text === "/dtek") { // проверка карточки ДТЭК: присылает картинку только спросившему
+    const d = await env.STATE.get("dtek", "json"), day = d && Object.keys(d.days).filter(x => x >= kyivDay()).sort().pop();
+    if (!day) reply = "Графика ДТЭК пока нет";
+    else {
+      const png = await screenshot(env, dtekCardHtml(day, d.days[day], null, d.group || DTEK_GROUP, "📅 График ДТЭК"));
+      if (png && await tgPhotoAll(env, png, msg(["📅 <b>График ДТЭК</b> · группа " + esc(d.group || DTEK_GROUP)], dtekDayText(day, d.days[day])), SILENT, null, chat)) return new Response("ok");
+      reply = msg(["📅 <b>График ДТЭК</b> · группа " + esc(d.group || DTEK_GROUP)], dtekDayText(day, d.days[day]), "<i>картинка не получилась — показываю текстом</i>");
+    }
   }
-  if (text === BTN_CHART || text === "/chart") { await sendChart(env, chat, "d"); return new Response("ok"); }
-  if (text === "/update") {
-    const f = await fwText(env);
-    await tg(env, "sendMessage", { chat_id: chat, text: f.text, parse_mode: "HTML", reply_markup: f.kb || KEYBOARD });
-    return new Response("ok");
-  }
-  if (text === "/health") reply = await healthText(env);
   else if (text === "/bmskey") reply = msg(["🔑 <b>Ключ платы</b> (секрет BMS_KEY на GitHub)"], `<code>${await bmsKey(env)}</code>`);
-  else if (text === BTN_APP || text === "/app") {
-    await env.STATE.put("app_pause_until", String(nowSec() + APP_PAUSE_MIN * 60));
-    reply = msg([`📱 <b>Bluetooth BMS свободен на ${APP_PAUSE_MIN} мин</b>`],
-      quote(["1️⃣  Подождите ~1 мин, пока плата отключится", "2️⃣  Откройте приложение JK и подключайтесь", "3️⃣  Потом плата подключится сама"]));
+  else { // убираем старое меню-клавиатуру и показываем, где теперь всё
+    await tg(env, "sendMessage", { chat_id: chat, text: "Всё теперь в приложении 👇", reply_markup: { remove_keyboard: true } });
+    reply = "📱 <b>Открыть</b> — свет, батарея, график ДТЭК, связь и настройки оповещений.\nЭта же кнопка есть слева от поля ввода и под каждым сообщением.";
   }
-  else reply = "Выберите кнопку внизу 👇";
-  await tg(env, "sendMessage", { chat_id: chat, text: reply, parse_mode: "HTML", reply_markup: KEYBOARD });
+  await tg(env, "sendMessage", { chat_id: chat, text: reply, parse_mode: "HTML", reply_markup: kb });
   return new Response("ok");
+}
+
+// ---------- мини-приложение Telegram ----------
+// Страница /app открывается внутри Telegram; данные /app/data отдаём только своим (проверка подписи Telegram initData)
+const APP_HTML = "<!DOCTYPE html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n<title>Свет дома</title>\n<meta name=\"claude:search\" content=\"Мини-приложение Telegram для домашней батареи и света: заряд, график заряда за сутки, свет по факту и по графику ДТЭК по часам, отключения, банки BMS и связь. Тёмная карточка в стиле экрана батареи телефона. Черновик на примерных данных.\">\n<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n<link href=\"https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\">\n<style>\n:root{--bg:#0f2233;--card:#17324a;--card2:#1d3b56;--ink:#e9f1f7;--mut:#8fa6b8;--grn:#3ecf7a;--red:#ff5a5f;--blu:#4aa3ff;--amb:#ffb547;--dgrn:#24533f;--dred:#8a3a44;--line:#2a4a66;color-scheme:dark}\n*{box-sizing:border-box;min-width:0}\n[hidden]{display:none!important}\nhtml,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}\nmain{max-width:560px;margin:0 auto;padding:max(14px,env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom))}\nsection{background:var(--card);border-radius:18px;padding:16px;margin-top:12px}\nh2{font-size:16px;margin:0 0 12px;font-weight:700;display:flex;justify-content:space-between;align-items:baseline;gap:8px}\nh2 small{font-weight:500;color:var(--mut);font-size:13px}\ndetails.sec{background:var(--card);border-radius:18px;padding:16px;margin-top:12px}\ndetails.sec>summary{list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}\ndetails.sec>summary::-webkit-details-marker{display:none}\ndetails.sec>summary h2{margin:0;justify-content:flex-start}\ndetails.sec>summary h2 small{margin-left:auto}\ndetails.sec>summary h2::after{content:\"\";width:8px;height:8px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 0 10px;align-self:center;transition:transform .2s}\ndetails.sec>summary h2:not(:has(small))::after{margin-left:auto}\ndetails.sec[open]>summary h2::after{transform:rotate(-135deg);position:relative;top:3px}\ndetails.sec[open]>summary h2{margin-bottom:12px}\n.mut{color:var(--mut)}\n.top{display:flex;align-items:flex-end;gap:16px;margin-top:4px}\n.date{color:var(--mut);font-weight:600;font-size:14px}\n.soc{flex:none;font-size:64px;font-weight:800;line-height:.95;letter-spacing:-2px}\n.st b{display:block;font-size:17px}\n.st{flex:1}.st span{display:block;color:var(--mut);font-size:14px}\n.on{color:var(--grn)}.off{color:var(--red)}\n.bar{height:10px;border-radius:6px;background:var(--card);margin-top:14px;overflow:hidden}\n.bar i{display:block;height:100%;border-radius:6px;background:var(--grn)}\n.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}\n.tile{background:var(--card);border-radius:16px;padding:12px}\n.tile span{color:var(--mut);font-size:13px}\n.tile b{display:block;font-size:18px;margin-top:4px;white-space:nowrap}\nsvg{display:block;width:100%;touch-action:pan-y}\n.tip{font-size:13px;color:var(--mut);height:18px;margin-top:6px}\n.tip b{color:var(--ink)}\n.row{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:8px;margin:6px 0}\n.row>span{color:var(--mut);font-size:12px}\n.cells{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px;position:relative}\n.c{height:22px;border-radius:4px;display:flex;overflow:hidden}\n.c i{flex:1}\n.ticks{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px}\n.ticks div{display:flex;justify-content:space-between;color:var(--mut);font-size:11px}\n.now{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink);border-radius:1px}\n.seg{display:flex;gap:6px;margin-bottom:10px}\n.seg button{flex:1;height:36px;border-radius:10px;border:0;background:var(--card2);color:var(--mut);font:600 14px Inter,sans-serif}\n.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}\n.chips{display:flex;flex-direction:column;gap:6px;margin-top:8px}\n.chip{display:flex;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:12px;font-weight:700;font-size:16px;background:var(--dred)}\n.chip em{font-style:normal;font-weight:600;font-size:14px;opacity:.85}\n.chip.past{background:#2a3f52;color:var(--mut)}\n.chip.cur{background:#c94850}\n.chip.none{background:var(--dgrn)}\n.list>div{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}\n.list>div:first-child{border-top:0}\n.dot{width:9px;height:9px;border-radius:50%;background:var(--red)}\n.list b{font-size:15px}\n.list em{font-style:normal;color:var(--mut);font-size:13px;text-align:right}\n.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}\n.kv div{background:var(--card2);border-radius:12px;padding:10px 12px}\n.kv span{display:block;color:var(--mut);font-size:12px}\n.kv b{font-size:16px;white-space:pre-line}\n.bank{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}\n.bank div{background:var(--card2);border-radius:12px;padding:8px;text-align:center}\n.bank span{display:block;color:var(--mut);font-size:11px}\n.bank b{font-size:14px}\n.bank .lo{outline:2px solid var(--red)}.bank .hi{outline:2px solid var(--blu)}\n.link>div{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}\n.link>div:first-child{border-top:0}\n.link span{color:var(--mut)}\n.btn{width:100%;height:48px;border-radius:14px;border:0;background:var(--card2);color:var(--ink);font:600 15px Inter,sans-serif;margin-top:12px}\n.btn:active{opacity:.7}\n.foot{text-align:center;color:var(--mut);font-size:12px;margin-top:14px}\n.prog{margin-top:12px;background:var(--card);border-radius:14px;padding:11px 14px;font-size:14px;line-height:1.35}\n.prog b{color:var(--ink)}.prog.warn{background:#4a2a2e}.prog .mut{display:block;font-size:12px;margin-top:2px}\n.tabs{display:flex;gap:6px;margin-top:14px}\n.tabs button{flex:1;height:40px;border-radius:12px;border:0;background:var(--card);color:var(--mut);font:600 15px Inter,sans-serif}\n.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}\n.days>div{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:14px;align-items:center}\n.days>div:first-child{border-top:0}.days span{color:var(--mut);font-size:12px}\n.sw{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}\n.sw:first-of-type{border-top:0}.sw span{display:block;color:var(--mut);font-size:12px}\n.tg{position:relative;width:50px;height:30px;flex:none;border-radius:15px;border:0;background:#2f4d66;transition:background .2s}\n.tg::after{content:\"\";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}\n.tg[aria-checked=true]{background:var(--grn)}.tg[aria-checked=true]::after{transform:translateX(20px)}\n.tg:disabled{opacity:.5}\n.grp{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px;margin:8px 0 6px}\n.grp button{height:40px;border-radius:10px;border:0;background:var(--card2);color:var(--ink);font:600 14px Inter,sans-serif}\n.grp button[aria-pressed=true]{background:var(--blu);color:#fff}\n@media(prefers-reduced-motion:reduce){.tg,.tg::after{transition:none}}\n.demo{background:#4a3a22;color:var(--amb);font-size:13px;border-radius:12px;padding:8px 12px;margin-bottom:10px}\nbutton:focus-visible{outline:2px solid var(--blu);outline-offset:2px}\n</style>\n</head>\n<body>\n<main>\n<div class=\"demo\" id=\"demo\" hidden>Черновик: данные примерные, не с твоей батареи</div>\n<div class=\"date\" id=\"date\">Батарея</div>\n<div class=\"top\"><div class=\"soc\" id=\"soc\">–</div><div class=\"st\" id=\"st\"><b>Загрузка…</b><span></span></div></div>\n<div class=\"bar\"><i id=\"barI\" style=\"width:0\"></i></div>\n<div class=\"prog\" id=\"prog\" hidden></div>\n<div class=\"tiles\" id=\"tiles\"></div>\n<div class=\"tabs\"><button id=\"tToday\" aria-pressed=\"true\">Сегодня</button><button id=\"tYest\" aria-pressed=\"false\">Вчера</button><button id=\"tWeek\" aria-pressed=\"false\">Неделя</button></div>\n<div id=\"vWeek\" hidden>\n<section><h2>Заряд за неделю <small>по часам</small></h2><svg id=\"wch\" height=\"170\" role=\"img\" aria-label=\"Заряд за неделю\"></svg></section>\n<section><h2>По дням <small>потрачено · заряжено · без света</small></h2><div class=\"days\" id=\"days\"></div></section>\n</div>\n<div id=\"vToday\">\n\n<section><h2><span id=\"chT\">Заряд · сегодня</span> <small>тяни пальцем по графику</small></h2>\n<svg id=\"ch\" height=\"190\" role=\"img\" aria-label=\"Заряд батареи за последние 24 часа\"></svg>\n<div class=\"tip\" id=\"tip\"></div></section>\n\n<section><h2>Свет <small id=\"grp\"></small></h2>\n<div class=\"seg\" id=\"seg\"><button id=\"dToday\" aria-pressed=\"true\">Сегодня</button><button id=\"dTom\" aria-pressed=\"false\">Завтра</button></div>\n<div id=\"strip\"></div>\n<div class=\"mut\" style=\"margin-top:12px;font-size:13px\" id=\"chipsT\">По графику ДТЭК света не будет:</div>\n<div class=\"chips\" id=\"chips\"></div></section>\n\n<section><h2>Отключения <small id=\"outT\">сегодня</small></h2><div class=\"list\" id=\"outs\"></div></section>\n\n<details class=sec><summary><h2>Батарея <small id=\"bAge\"></small></h2></summary><div class=\"kv\" id=\"kv\"></div><div class=\"bank\" id=\"bank\"></div></details>\n\n<details class=sec><summary><h2>Инвертор <small id=\"invAge\"></small></h2></summary><div class=\"kv\" id=\"inv\"></div></details>\n</div>\n<details class=sec><summary><h2>Связь</h2></summary><div class=\"link\" id=\"link\"></div>\n<button class=\"btn\" id=\"rel\">📱 Отпустить BMS для JK на 15 мин</button></details>\n\n<details class=sec><summary><h2>Группа ДТЭК <small>если сменили группу</small></h2></summary><div class=grp id=\"grpSel\"></div>\n<div class=mut style=\"font-size:12px\" id=\"grpNote\">Свою группу можно узнать на сайте ДТЭК по адресу. Меняется для всех в доме.</div></details>\n<details class=sec><summary><h2>Оповещения <small id=\"setFor\"></small></h2></summary><div id=\"sets\"></div></details>\n<div class=\"foot\" id=\"foot\"></div>\n</main>\n<script>\n{\nconst TZ=\"Europe/Kyiv\";\nconst tg=window.Telegram&&window.Telegram.WebApp;\nconst $=id=>document.getElementById(id);\nconst esc=s=>String(s).replace(/[&<>\"']/g,c=>({\"&\":\"&amp;\",\"<\":\"&lt;\",\">\":\"&gt;\",'\"':\"&quot;\",\"'\":\"&#39;\"}[c]));\nconst f1=x=>(Math.round(x*10)/10).toString().replace(\".\",\",\");\nconst kwh=wh=>f1(wh/1000)+\" кВт·ч\";\nconst pad=n=>String(n).padStart(2,\"0\");\nconst parts=ts=>{const o={};new Intl.DateTimeFormat(\"en-GB\",{timeZone:TZ,year:\"numeric\",month:\"2-digit\",day:\"2-digit\",hour:\"2-digit\",minute:\"2-digit\",hour12:false}).formatToParts(new Date(ts*1000)).forEach(p=>o[p.type]=p.value);return o};\nconst hm=ts=>{const p=parts(ts);return (p.hour===\"24\"?\"00\":p.hour)+\":\"+p.minute};\nconst dayKey=ts=>{const p=parts(ts);return p.year+\"-\"+p.month+\"-\"+p.day};\nconst minOfDay=ts=>{const p=parts(ts);return (+p.hour%24)*60+ +p.minute};\nconst hmm=m=>m>=1440?\"24:00\":pad(Math.floor(m/60))+\":\"+pad(m%60);\nconst dur=s=>{s=Math.max(0,Math.round(s/60));const d=Math.floor(s/1440),h=Math.floor(s%1440/60),m=s%60;return [d?d+\" д\":\"\",h?h+\" ч\":\"\",(m||(!d&&!h))?m+\" мин\":\"\"].filter(Boolean).join(\" \")};\nconst dayTitle=(k,opt)=>new Intl.DateTimeFormat(\"ru-RU\",Object.assign({timeZone:TZ},opt)).format(new Date(k+\"T12:00:00Z\"));\n\n// ---------- примерные данные для черновика ----------\nfunction demo(){\n  const now=Math.floor(Date.now()/1000),h24=[];let s=100;\n  const clock=t=>minOfDay(t)/60;\n  const inr=(c,rs)=>rs.some(([a,b])=>a<=c&&c<b);\n  const nowC=clock(now);\n  for(let t=now-2*86400;t<=now;t+=360){\n    const c=clock(t),today=dayKey(t)===dayKey(now);\n    const off=today?(inr(c,[[7.05,8],[11,99]])&&c<=nowC):inr(c,[[6,9.5],[14.2,17],[21.6,24]]);\n    let w=off?-(300+80*Math.sin(t/2000)+Math.random()*60):(s<99.5?Math.min(1500,(100-s)*120):0);\n    s=Math.min(100,Math.max(5,s+w*0.1/5888*100));h24.push([t,Math.round(s),Math.round(w),off?1:0]);\n  }\n  const last=h24[h24.length-1],tom=dayKey(now+86400),tod=dayKey(now);\n  return {demo:true,now,\n    light:{on:!last[3],since:(()=>{let i=h24.length-1;while(i>0&&h24[i-1][3]===last[3])i--;return h24[i][0]})()},\n    batt:{soc:last[1],v:25.9,a:-13.9,w:-last[2],remain:Math.round(230*last[1]/100),cap:230,runtime:10.3*3600,avgW:360,\n      cells:[3.238,3.241,3.236,3.240,3.229,3.239,3.242,3.237],t1:17.2,t2:16.8,mos:21.5,chg:true,dis:true,cycles:41,soh:100,balancing:false,age:20,err:[]},\n    today:{in:1100,out:1600,off:7*3600+55*60},\n    h24,\n    dtek:{group:\"2.1\",groups:[\"1.1\",\"1.2\",\"2.1\",\"2.2\",\"3.1\",\"3.2\",\"4.1\",\"4.2\",\"5.1\",\"5.2\",\"6.1\",\"6.2\"],days:{[dayKey(now-86400)]:[[360,570],[840,1020],[1290,1440]],[tod]:[[420,480],[660,1110],[1290,1440]],[tom]:[[0,180],[600,840],[1080,1260]]}},\n    inv:{load:420,pct:8,grid:null,outV:230,outF:50,mode:\"от батареи\",age:240},\n    h7:(()=>{const a=[];let hr=Math.floor(now/3600)*3600-167*3600,s=100;for(let i=0;i<168;i++,hr+=3600){const c=minOfDay(hr)/60,off=[[7,8],[11,15],[18,22]].some(([x,y])=>x<=c&&c<y)&&(i%48<40);const o=off?Math.round(300+Math.random()*120):0,inn=!off&&s<100?Math.round(Math.min(1400,(100-s)*59)):0;s=Math.min(100,Math.max(5,s-o/59+inn/59));a.push([hr,Math.round(s),o,inn,off?1:0])}return a})(),\n    settings:{soc:true,full:true,dtek:true,night:true,link:true,health:true},\n    link:{cloud:true,inv:hm(now-240),invLost:false,boardAge:20,rssi:-76,bms:true,paused:false,src:\"плата · ~30 сек\"}};\n}\n\n// ---------- загрузка ----------\nlet D=null,day=\"today\",sel=\"t\";\nconst mid=off=>Math.floor(D.now/60)*60-minOfDay(D.now)*60+off*86400;   // полночь сегодня (0) / вчера (-1)\nconst dayPts=off=>{const a=mid(off),b=a+86400;return (D.h24||[]).filter(p=>p[0]>=a&&p[0]<b)};\nfunction dayTotals(off){ // итоги дня по точкам графика (шаг ~6 мин)\n  const P=dayPts(off);let o=0,i=0,f=0;\n  P.forEach((p,k)=>{const dt=k?Math.min(900,p[0]-P[k-1][0]):360;if(p[2]<0)o+=-p[2]*dt/3600;else i+=p[2]*dt/3600;if(p[3])f+=dt});\n  return {out:o,in:i,off:f};\n}\nasync function load(){\n  try{\n    if(tg&&tg.initData){\n      const r=await fetch(\"/app/data\",{headers:{\"X-Init\":tg.initData}});\n      if(!r.ok)throw new Error(r.status);\n      D=await r.json();\n    }else D=demo();\n    render();\n  }catch(e){$(\"st\").innerHTML=e.message===\"403\"?\"<b class=off>Нет доступа</b><span>Приложение открывается только из своего бота</span>\":\"<b class=off>Нет связи с ботом</b><span>\"+esc(e.message)+\"</span>\"}\n}\n\nfunction render(){\n  const b=D.batt,L=D.light,now=D.now;\n  $(\"demo\").hidden=!D.demo;\n  $(\"date\").textContent=\"Батарея · \"+dayTitle(dayKey(now),{day:\"numeric\",month:\"long\"});\n  $(\"soc\").textContent=b?Math.round(b.soc)+\"%\":\"–\";\n  const flow=b?(b.a<-0.5?\"🔻 \"+Math.round(Math.abs(b.w))+\" Вт\":b.a>0.5?\"🔺 \"+Math.round(Math.abs(b.w))+\" Вт\":\"ток 0\"):\"\";\n  const until=b&&b.runtime?now+b.runtime:null;\n  const when=t=>hm(t);\n  const rt=until?(b.a<0?\"хватит до \"+when(until)+\" · \"+dur(b.runtime):\"полная к \"+when(until)+\" · \"+dur(b.runtime))+\" · \":\"\";\n  $(\"st\").innerHTML=(L.on==null?\"<b class=mut>Свет: неизвестно</b>\":\"<b class=\"+(L.on?\"on\":\"off\")+\">\"+(L.on?\"Свет есть\":\"Света нет\")+\" · \"+dur(now-L.since)+\"</b>\")+\"<span>\"+esc(rt.replace(/ · $/,\"\"))+\"</span><span>\"+esc(flow)+\"</span>\";\n  const bi=$(\"barI\");bi.style.width=(b?b.soc:0)+\"%\";bi.style.background=b&&b.soc<=20?\"var(--red)\":b&&b.soc<=40?\"var(--amb)\":\"var(--grn)\";\n  tiles();\n  chart();strip();outs();batt();link();prog();inv();week();sets();\n  $(\"foot\").textContent=\"обновлено \"+hm(now)+\" · данные платы \"+(b?dur(b.age)+\" назад\":\"нет\");\n}\nfunction tiles(){\n  const T=sel===\"y\"?Object.assign(dayTotals(-1),D.yday||{}):(D.today||{});\n  $(\"tiles\").innerHTML=[[\"Потрачено\",kwh(T.out||0),\"off\"],[\"Заряжено\",kwh(T.in||0),\"on\"],[\"Без света\",dur(T.off||0),\"\"]].map(([a,v,c])=>`<div class=tile><span>${a}</span><b class=\"${c}\">${v}</b></div>`).join(\"\");\n}\n\n// ---------- график заряда ----------\nlet pts=[];\nfunction chart(){\n  const off=sel===\"y\"?-1:0,svg=$(\"ch\"),W=svg.clientWidth||340,H=190,pl=34,pr=6,pt=8,pb=22,h=dayPts(off);\n  $(\"chT\").textContent=\"Заряд · \"+(off?\"вчера\":\"сегодня\");\n  if(h.length<2){svg.innerHTML=`<text x=\"${W/2}\" y=\"90\" fill=\"#8fa6b8\" text-anchor=\"middle\" font-size=\"13\">Данных пока мало</text>`;return}\n  const t0=mid(off),t1=t0+86400;\n  const X=t=>pl+(t-t0)/(t1-t0)*(W-pl-pr),Y=v=>pt+(100-v)/100*(H-pt-pb);\n  pts=h.map(p=>({t:p[0],x:X(p[0]),y:Y(p[1]),s:p[1],w:p[2],off:p[3]}));\n  let shade=\"\";let st=null;\n  pts.forEach((p,i)=>{if(p.off&&st===null)st=i;if((!p.off||i===pts.length-1)&&st!==null){const e=p.off?i:i-1;shade+=`<rect x=\"${pts[st].x-2}\" y=\"${pt}\" width=\"${Math.max(3,pts[e].x-pts[st].x+4)}\" height=\"${H-pt-pb}\" fill=\"#ff5a5f\" opacity=\".13\"/>`;st=null}});\n  const line=pts.map((p,i)=>(i?\"L\":\"M\")+p.x.toFixed(1)+\" \"+p.y.toFixed(1)).join(\"\");\n  const area=line+`L${pts[pts.length-1].x} ${Y(0)}L${pts[0].x} ${Y(0)}Z`;\n  let grid=\"\";[0,50,100].forEach(v=>grid+=`<line x1=\"${pl}\" x2=\"${W-pr}\" y1=\"${Y(v)}\" y2=\"${Y(v)}\" stroke=\"#2a4a66\"/><text x=\"${pl-6}\" y=\"${Y(v)+4}\" fill=\"#8fa6b8\" font-size=\"11\" text-anchor=\"end\">${v}${v===100?\"%\":\"\"}</text>`);\n  let xl=\"\";for(let k=0;k<=4;k++){const t=t0+k*21600;xl+=`<text x=\"${Math.min(W-pr-12,Math.max(pl+10,X(t)))}\" y=\"${H-5}\" fill=\"#8fa6b8\" font-size=\"11\" text-anchor=\"middle\">${pad(k*6)}:00</text>`}\n  if(!off)xl+=`<line x1=\"${X(D.now)}\" x2=\"${X(D.now)}\" y1=\"${pt}\" y2=\"${H-pb}\" stroke=\"#e9f1f7\" stroke-dasharray=\"3 3\" opacity=\".6\"/>`;\n  svg.setAttribute(\"viewBox\",`0 0 ${W} ${H}`);\n  svg.innerHTML=`<defs><linearGradient id=\"g\" x1=\"0\" x2=\"0\" y1=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#4aa3ff\" stop-opacity=\".45\"/><stop offset=\"1\" stop-color=\"#4aa3ff\" stop-opacity=\"0\"/></linearGradient></defs>${grid}${shade}<path d=\"${area}\" fill=\"url(#g)\"/><path d=\"${line}\" fill=\"none\" stroke=\"#4aa3ff\" stroke-width=\"2.5\" stroke-linejoin=\"round\"/>${xl}<g id=\"cur\" visibility=\"hidden\"><line id=\"cl\" y1=\"${pt}\" y2=\"${H-pb}\" stroke=\"#e9f1f7\" stroke-width=\"1\"/><circle id=\"cc\" r=\"4.5\" fill=\"#4aa3ff\" stroke=\"#e9f1f7\" stroke-width=\"2\"/></g>`;\n  tipAt(pts[pts.length-1],false);\n}\nfunction tipAt(p,show){\n  if(!p)return;\n  const g=document.getElementById(\"cur\");\n  if(g){g.setAttribute(\"visibility\",show?\"visible\":\"hidden\");document.getElementById(\"cl\").setAttribute(\"x1\",p.x);document.getElementById(\"cl\").setAttribute(\"x2\",p.x);document.getElementById(\"cc\").setAttribute(\"cx\",p.x);document.getElementById(\"cc\").setAttribute(\"cy\",p.y)}\n  const w=p.w<-5?\"🔻 \"+Math.round(-p.w)+\" Вт\":p.w>5?\"🔺 \"+Math.round(p.w)+\" Вт\":\"без нагрузки на батарею\";\n  $(\"tip\").innerHTML=`<b>${hm(p.t)}</b> · ${p.s}% · ${w}${p.off?\" · <span class=off>света нет</span>\":\"\"}`;\n}\nfunction scrub(e){\n  if(!pts.length)return;\n  const r=$(\"ch\").getBoundingClientRect(),x=(e.clientX-r.left)*(($(\"ch\").viewBox.baseVal.width||r.width)/r.width);\n  let best=pts[0];for(const p of pts)if(Math.abs(p.x-x)<Math.abs(best.x-x))best=p;\n  tipAt(best,true);\n}\n$(\"ch\").addEventListener(\"pointermove\",scrub);\n$(\"ch\").addEventListener(\"pointerdown\",scrub);\n$(\"ch\").addEventListener(\"pointerleave\",()=>tipAt(pts[pts.length-1],false));\n\n// ---------- свет по часам ----------\nfunction strip(){\n  const now=D.now,todayK=dayKey(now),tomK=dayKey(now+86400),yk=dayKey(mid(-1)+3600),Y=sel===\"y\";\n  $(\"seg\").hidden=Y;\n  if(Y)day=\"yest\";else if(day===\"yest\")day=\"today\";\n  const k=Y?yk:day===\"today\"?todayK:tomK;\n  const dt=D.dtek||{days:{}},R=dt.days[k];\n  $(\"grp\").textContent=dt.group?\"группа \"+dt.group:\"\";\n  $(\"dTom\").disabled=!dt.days[tomK];$(\"dTom\").style.opacity=dt.days[tomK]?1:.4;\n  const nm=minOfDay(now);\n  const inR=(m,rs)=>(rs||[]).some(([a,b])=>a<=m&&m<b);\n  // факт по точкам за сегодня: получас = нет света, если в нём есть точка без света\n  const fact=new Array(48).fill(null);\n  if(day!==\"tom\")dayPts(Y?-1:0).forEach(p=>{const i=Math.floor(minOfDay(p[0])/30);fact[i]=(fact[i]||0)|p[3]});\n  const cellsHtml=f=>{let s=\"\";for(let h=0;h<24;h++){const a=f(h*60+15),b=f(h*60+45);s+=`<div class=c><i style=\"background:${a}\"></i><i style=\"background:${b}\"></i></div>`}return s};\n  const nowX=day===\"today\"?`<div class=now style=\"left:calc(${nm/1440*100}% - 1px)\"></div>`:\"\";\n  let html=\"\";\n  if(day!==\"tom\")html+=`<div class=row><span>факт</span><div class=cells>${cellsHtml(m=>{const i=Math.floor(m/30);if(!Y&&m>nm)return \"#22405a\";const v=fact[i];return v===null?\"#22405a\":v?\"var(--red)\":\"var(--grn)\"})}${nowX}</div></div>`;\n  html+=`<div class=row><span>ДТЭК</span><div class=cells>${R?cellsHtml(m=>inR(m,R)?(day!==\"tom\"?\"var(--dred)\":\"var(--red)\"):(day!==\"tom\"?\"var(--dgrn)\":\"var(--grn)\")):'<div style=\"grid-column:1/-1;color:#8fa6b8;font-size:13px\">графика нет</div>'}${R?nowX:\"\"}</div></div>`;\n  html+=`<div class=ticks><span></span><div>${[0,3,6,9,12,15,18,21,24].map(h=>`<span>${pad(h)}</span>`).join(\"\")}</div></div>`;\n  $(\"strip\").innerHTML=html;\n  $(\"chipsT\").textContent=R?(Y?\"По графику ДТЭК света не было:\":\"По графику ДТЭК света не будет:\"):\"\";\n  $(\"chips\").innerHTML=R?(R.length?R.map(([a,b])=>{const past=Y||(day===\"today\"&&b<=nm),cur=day===\"today\"&&a<=nm&&nm<b;return `<div class=\"chip${past?\" past\":cur?\" cur\":\"\"}\"><span>${hmm(a)} – ${hmm(b)}</span><em>${cur?\"сейчас · \":\"\"}${dur((b-a)*60)}</em></div>`}).join(\"\"):'<div class=\"chip none\">свет весь день</div>'):\"\";\n}\n$(\"dToday\").onclick=()=>{day=\"today\";$(\"dToday\").setAttribute(\"aria-pressed\",\"true\");$(\"dTom\").setAttribute(\"aria-pressed\",\"false\");strip()};\n$(\"dTom\").onclick=()=>{day=\"tom\";$(\"dTom\").setAttribute(\"aria-pressed\",\"true\");$(\"dToday\").setAttribute(\"aria-pressed\",\"false\");strip()};\n\n// ---------- отключения за сутки ----------\nfunction outs(){\n  const off=sel===\"y\"?-1:0,h=dayPts(off),L=[];let s=null;\n  $(\"outT\").textContent=off?\"вчера\":\"сегодня\";\n  h.forEach((p,i)=>{if(p[3]&&!s)s={t:p[0],soc:h[i-1]?h[i-1][1]:p[1]};if(s&&(!p[3]||i===h.length-1)){const end=p[3]&&i===h.length-1,live=end&&!off;L.push({a:s.t,b:live?null:end?mid(off)+86400:p[0],s0:s.soc,s1:p[1]});s=null}});\n  $(\"outs\").innerHTML=L.length?L.map(o=>`<div><span class=dot></span><b>${hm(o.a)} – ${o.b?(o.b>=mid(off)+86400?\"24:00\":hm(o.b)):\"сейчас\"}</b><em>${dur((o.b||D.now)-o.a)} · ${o.s0} → ${o.s1}%</em></div>`).join(\"\"):'<div><span class=dot style=\"background:var(--grn)\"></span><b>Отключений не было</b><em></em></div>';\n}\n\n// ---------- батарея ----------\nfunction batt(){\n  const b=D.batt;if(!b){$(\"kv\").innerHTML='<div><b>Нет данных от платы</b></div>';return}\n  $(\"bAge\").textContent=b.age!=null?\"данные \"+dur(b.age)+\" назад\":\"\";\n  const c=(b.cells||[]).filter(v=>v>0),mn=Math.min(...c),mx=Math.max(...c);\n  const kv=[[\"Напряжение\",f1(b.v)+\" В\"],[\"Ток\",(b.a>0?\"+\":\"\")+f1(b.a)+\" А\"],[\"Ёмкость\",Math.round(b.remain)+\" / \"+Math.round(b.cap)+\" А·ч\"],[\"Разброс банок\",c.length?(mx-mn).toFixed(3).replace(\".\",\",\")+\" В \"+(mx-mn>=0.05?\"⚠️\":\"✅\"):\"–\"],\n    [\"Температура\",[b.t1,b.t2].filter(x=>x!=null).map(x=>f1(x)+\"°\").join(\" / \")+(b.mos!=null?\"\\nBMS \"+f1(b.mos)+\"°\":\"\")],[\"BMS\",(b.chg?\"заряд ✅\":\"заряд ❌\")+\"\\n\"+(b.dis?\"разряд ✅\":\"разряд ❌\")],\n    [\"Циклов\",b.cycles??\"–\"],[\"Здоровье\",(b.soh!=null?\"SOH \"+Math.round(b.soh)+\"%\":\"–\")+(b.balancing?\" · баланс.\":\"\")]];\n  $(\"kv\").innerHTML=kv.map(([a,v])=>`<div><span>${a}</span><b>${esc(v)}</b></div>`).join(\"\")+((b.err||[]).length?`<div style=\"grid-column:1/-1;background:#4a2a2e\"><span>Ошибки BMS</span><b class=off>${esc(b.err.join(\", \"))}</b></div>`:\"\");\n  const iMn=mx>mn?c.indexOf(mn):-1,iMx=mx>mn?c.indexOf(mx):-1;\n  $(\"bank\").innerHTML=c.map((v,i)=>`<div class=\"${i===iMn?\"lo\":i===iMx?\"hi\":\"\"}\"><span>№${i+1}</span><b>${v.toFixed(3).replace(\".\",\",\")}</b></div>`).join(\"\");\n}\n\n// ---------- связь ----------\nfunction link(){\n  const l=D.link||{};\n  const q=r=>r==null?\"?\":r>=-67?\"отличный\":r>=-75?\"хороший\":r>=-85?\"слабый\":\"очень слабый\";\n  const rows=[[\"☁️ Облако SmartESS\",l.cloud?\"✅ отвечает\":\"❌ не отвечает\"],[\"🎛️ Инвертор → облако\",l.invLost?\"❌ молчит\":\"✅ данные \"+esc(l.inv||\"?\")],\n    [\"📟 Плата → Wi‑Fi\",l.boardAge!=null&&l.boardAge<600?\"✅ \"+l.rssi+\" dBm · \"+q(l.rssi):\"❌ молчит\"],[\"🔷 Плата → BMS\",l.paused?\"⏸ у приложения JK\":l.bms?\"✅ на связи\":\"❌ не видит\"],[\"💡 Свет определяется\",esc(l.src||\"\")]];\n  $(\"link\").innerHTML=rows.map(([a,v])=>`<div><span>${a}</span><b>${v}</b></div>`).join(\"\");\n}\n$(\"rel\").onclick=async()=>{\n  const btn=$(\"rel\");\n  if(D.demo){btn.textContent=\"✅ (черновик) плата отпустит BMS через ~1 мин\";return}\n  btn.disabled=true;\n  try{const r=await fetch(\"/app/release\",{method:\"POST\",headers:{\"X-Init\":tg.initData}});btn.textContent=r.ok?\"✅ Плата отпустит BMS через ~1 мин\":\"Не получилось, попробуй ещё раз\"}\n  catch(e){btn.textContent=\"Нет связи с ботом\"}\n  btn.disabled=false;\n};\n\n// ---------- прогноз до конца отключения ----------\nfunction avgLoad(){\n  const b=D.batt,h=(D.h24||[]).filter(p=>p[3]&&p[2]<-5&&p[0]>D.now-3*3600);\n  if(h.length>=3)return h.reduce((a,p)=>a-p[2],0)/h.length;\n  if(b&&b.avgW)return b.avgW;\n  return b&&b.a<-0.5?Math.abs(b.w):350;\n}\nfunction prog(){\n  const el=$(\"prog\"),b=D.batt,L=D.light,R=(D.dtek&&D.dtek.days)||{};\n  if(!b||!b.cap){el.hidden=true;return}\n  const capWh=b.cap*(b.v||25.6),W=avgLoad(),nm=minOfDay(D.now),todayR=R[dayKey(D.now)]||[],tomR=R[dayKey(D.now+86400)]||[];\n  const left=(soc,min)=>soc-W*min/60/capWh*100;\n  const dead=(soc,startTs)=>startTs+Math.max(0,soc-5)/100*capWh/W*3600;\n  let html=\"\",warn=false;\n  if(L.on===false){\n    const cur=todayR.find(([a,e])=>a<=nm&&nm<e);\n    if(cur){const m=cur[1]-nm,end=left(b.soc,m);\n      if(end>=5)html=`По графику включение в <b>${hmm(cur[1])}</b> · через ${dur(m*60)}<br>прогноз остатка батареи <b>~${Math.round(end)}%</b>`;\n      else{warn=true;html=`По графику включение в <b>${hmm(cur[1])}</b>, а батарея сядет около <b>${hm(dead(b.soc,D.now))}</b>`}\n    }else html=\"Отключение <b>вне графика ДТЭК</b> · когда вернут — неизвестно\";\n  }else if(L.on===true){\n    let nx=todayR.find(([a])=>a>nm),tom=false;\n    if(!nx&&tomR.length){nx=tomR[0];tom=true}\n    if(nx){const start=Math.max(b.soc,b.a>0.5?100:b.soc),m=nx[1]-nx[0],end=left(start,m),t=tom?\" завтра\":\"\";\n      if(end>=5)html=`Следующее отключение${t} <b>${hmm(nx[0])} – ${hmm(nx[1])}</b> · ${dur(m*60)}<br>хватит, к концу останется <b>~${Math.round(end)}%</b>`;\n      else{warn=true;html=`Следующее отключение${t} <b>${hmm(nx[0])} – ${hmm(nx[1])}</b><br>батареи не хватит: сядет примерно через ${dur(Math.max(0,start-5)/100*capWh/W*3600)}`}\n    }else html=\"По графику ДТЭК отключений больше нет\";\n  }\n  el.hidden=!html;el.className=\"prog\"+(warn?\" warn\":\"\");\n  el.innerHTML=html+`<span class=mut>по средней нагрузке ${Math.round(W)} Вт</span>`;\n}\n\n// ---------- инвертор ----------\nfunction inv(){\n  const i=D.inv;\n  if(!i){$(\"inv\").innerHTML='<div style=\"grid-column:1/-1\"><b>SmartESS не отвечает</b></div>';$(\"invAge\").textContent=\"\";return}\n  $(\"invAge\").textContent=i.age!=null?\"SmartESS · \"+dur(i.age)+\" назад\":\"SmartESS\";\n  const kv=[[\"Нагрузка дома\",i.load!=null?Math.round(i.load)+\" Вт\"+(i.pct!=null?\" · \"+Math.round(i.pct)+\"%\":\"\"):\"–\"],[\"Сеть\",i.grid?Math.round(i.grid)+\" В\":\"нет\"],\n    [\"Выход\",i.outV!=null?Math.round(i.outV)+\" В\"+(i.outF?\" · \"+Math.round(i.outF)+\" Гц\":\"\"):\"–\"],[\"Режим\",i.mode||\"–\"]];\n  $(\"inv\").innerHTML=kv.map(([a,v])=>`<div><span>${a}</span><b>${esc(v)}</b></div>`).join(\"\");\n}\n\n// ---------- неделя ----------\nfunction week(){\n  const h=D.h7||[],svg=$(\"wch\");\n  const W=svg.clientWidth||340,H=170,pl=34,pr=6,pt=8,pb=22;\n  if(h.length<2){svg.innerHTML=`<text x=\"${W/2}\" y=\"85\" fill=\"#8fa6b8\" text-anchor=\"middle\" font-size=\"13\">Данные за неделю ещё копятся</text>`;$(\"days\").innerHTML=\"\";return}\n  const t0=h[0][0],t1=h[h.length-1][0]+3600,X=t=>pl+(t-t0)/(t1-t0)*(W-pl-pr),Y=v=>pt+(100-v)/100*(H-pt-pb);\n  const maxE=Math.max(400,...h.map(p=>p[2]));\n  let s=\"\",grid=\"\",xl=\"\";\n  [0,50,100].forEach(v=>grid+=`<line x1=\"${pl}\" x2=\"${W-pr}\" y1=\"${Y(v)}\" y2=\"${Y(v)}\" stroke=\"#2a4a66\"/><text x=\"${pl-6}\" y=\"${Y(v)+4}\" fill=\"#8fa6b8\" font-size=\"11\" text-anchor=\"end\">${v}${v===100?\"%\":\"\"}</text>`);\n  h.forEach(p=>{if(p[4])s+=`<rect x=\"${X(p[0])}\" y=\"${pt}\" width=\"${Math.max(1,X(p[0]+3600)-X(p[0]))}\" height=\"${H-pt-pb}\" fill=\"#ff5a5f\" opacity=\".13\"/>`;if(p[2]>0){const bh=p[2]/maxE*(H-pt-pb)*.45;s+=`<rect x=\"${X(p[0])}\" y=\"${Y(0)-bh}\" width=\"${Math.max(1,X(p[0]+3600)-X(p[0])-.5)}\" height=\"${bh}\" fill=\"#ff5a5f\" opacity=\".75\"/>`}});\n  const line=h.map((p,i)=>(i?\"L\":\"M\")+X(p[0]+1800).toFixed(1)+\" \"+Y(p[1]).toFixed(1)).join(\"\");\n  let k=null;h.forEach(p=>{const d=dayKey(p[0]);if(d!==k&&minOfDay(p[0])<60){k=d;const x=X(p[0]);if(x<W-30)xl+=`<line x1=\"${x}\" x2=\"${x}\" y1=\"${pt}\" y2=\"${H-pb}\" stroke=\"#2a4a66\"/><text x=\"${x+3}\" y=\"${H-5}\" fill=\"#8fa6b8\" font-size=\"11\">${dayTitle(d,{weekday:\"short\"})}</text>`}});\n  svg.setAttribute(\"viewBox\",`0 0 ${W} ${H}`);\n  svg.innerHTML=`${grid}${xl}${s}<path d=\"${line}\" fill=\"none\" stroke=\"#4aa3ff\" stroke-width=\"2\" stroke-linejoin=\"round\"/>`;\n  const days={};h.forEach(p=>{const d=dayKey(p[0]);days[d]=days[d]||{o:0,i:0,off:0};days[d].o+=p[2];days[d].i+=p[3];days[d].off+=p[4]});\n  $(\"days\").innerHTML=Object.entries(days).reverse().map(([d,v])=>`<div><b>${dayTitle(d,{weekday:\"short\",day:\"numeric\",month:\"short\"})}</b><span class=off>🔻 ${kwh(v.o)}</span><span class=on>🔺 ${kwh(v.i)}</span><span>${v.off?\"~\"+v.off+\" ч\":\"—\"}</span></div>`).join(\"\");\n}\nfunction tab(v){sel=v;$(\"vToday\").hidden=v===\"w\";$(\"vWeek\").hidden=v!==\"w\";[[\"t\",\"tToday\"],[\"y\",\"tYest\"],[\"w\",\"tWeek\"]].forEach(([k,id])=>$(id).setAttribute(\"aria-pressed\",k===v));\n  if(v===\"w\")week();else{tiles();chart();strip();outs()}}\n$(\"tToday\").onclick=()=>tab(\"t\");$(\"tYest\").onclick=()=>tab(\"y\");$(\"tWeek\").onclick=()=>tab(\"w\");\n\n// ---------- настройки оповещений ----------\nconst SETS=[[\"light\",\"Свет пропал / появился\",\"всегда, это главное\",true],[\"bmsErr\",\"Аварии BMS\",\"всегда — отключение заряда или разряда, ошибки\",true],\n  [\"soc\",\"Батарея садится\",\"пороги 60, 50, 40, 30, 20, 15, 10, 7%\"],[\"full\",\"Батарея заряжена\",\"с какого % и за сколько\"],\n  [\"dtek\",\"График ДТЭК\",\"новый график и изменения\"],[\"link\",\"Связь\",\"пропала плата или SmartESS\"],[\"health\",\"Здоровье батареи\",\"отчёт раз в месяц\"],\n  [\"night\",\"Тихо ночью\",\"23:00–07:00 без звука, кроме света и аварий\"]];\nfunction groups(){\n  const dt=D.dtek||{},G=dt.groups||[];\n  if(!G.length){$(\"grpSel\").innerHTML=\"\";$(\"grpNote\").textContent=\"Список групп появится, когда бот получит график ДТЭК. Сейчас: \"+(dt.group||\"?\");return}\n  if(dt.lost)$(\"grpNote\").innerHTML=\"<b class=off>Группы \"+esc(dt.group)+\" больше нет в графике ДТЭК</b> — выбери свою новую\";\n  $(\"grpSel\").innerHTML=G.map(g=>`<button aria-pressed=\"${g===dt.group}\" data-g=\"${g}\">${g}</button>`).join(\"\");\n  $(\"grpSel\").querySelectorAll(\"button\").forEach(b=>b.onclick=async()=>{\n    const g=b.dataset.g;if(g===dt.group)return;\n    $(\"grpNote\").textContent=\"Переключаю на группу \"+g+\"…\";\n    if(D.demo){dt.group=g;dt.days={};groups();strip();prog();$(\"grpNote\").textContent=\"(черновик) группа \"+g+\" — график подтянется с сайта ДТЭК\";return}\n    try{const r=await fetch(\"/app/group\",{method:\"POST\",headers:{\"X-Init\":tg.initData,\"content-type\":\"application/json\"},body:JSON.stringify({group:g})});if(!r.ok)throw 0;await load();$(\"grpNote\").textContent=\"Готово: группа \"+g}\n    catch(e){$(\"grpNote\").textContent=\"Не получилось, попробуй ещё раз\"}\n  });\n}\nfunction sets(){\n  groups();\n  const st=D.settings||{};\n  $(\"setFor\").textContent=D.demo?\"черновик\":\"только для тебя\";\n  $(\"sets\").innerHTML=SETS.map(([k,t,d,lock])=>`<div class=sw><div><b>${t}</b><span>${d}</span></div><button class=tg role=switch id=\"s_${k}\" aria-label=\"${t}\" aria-checked=\"${lock||st[k]!==false}\" ${lock?\"disabled\":\"\"}></button></div>`).join(\"\");\n  SETS.forEach(([k,,,lock])=>{if(lock)return;$(\"s_\"+k).onclick=async e=>{const btn=e.currentTarget,v=btn.getAttribute(\"aria-checked\")!==\"true\";btn.setAttribute(\"aria-checked\",v);D.settings=Object.assign({},D.settings,{[k]:v});\n    if(D.demo)return;try{const r=await fetch(\"/app/settings\",{method:\"POST\",headers:{\"X-Init\":tg.initData,\"content-type\":\"application/json\"},body:JSON.stringify({[k]:v})});if(!r.ok)throw 0}catch(x){btn.setAttribute(\"aria-checked\",!v)}}});\n}\n\nif(tg){tg.ready();tg.expand();try{tg.setHeaderColor(\"#0f2233\");tg.setBackgroundColor(\"#0f2233\")}catch(e){}}\nconst ro=new ResizeObserver(()=>{if(D){chart();week()}});ro.observe($(\"ch\"));ro.observe($(\"wch\"));\nload();\nsetInterval(load,30000);\n}\n\ndocument.querySelectorAll(\"details.sec\").forEach((d,i)=>{const k=\"fold\"+i;try{d.open=localStorage.getItem(k)===\"1\"}catch(e){}\n  d.addEventListener(\"toggle\",()=>{try{localStorage.setItem(k,d.open?\"1\":\"0\")}catch(e){}})});\n</script>\n</body>\n</html>\n";
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey("raw", typeof key === "string" ? new TextEncoder().encode(key) : key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data)));
+}
+async function appUser(request, env) { // проверка, что страницу открыл кто-то из своих
+  const init = request.headers.get("X-Init") || "";
+  const p = new URLSearchParams(init), hash = p.get("hash");
+  if (!hash) return null;
+  p.delete("hash");
+  const dcs = [...p.entries()].sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => `${k}=${v}`).join("\n");
+  const secret = await hmac("WebAppData", env.TG_TOKEN);
+  const sig = [...await hmac(secret, dcs)].map(b => b.toString(16).padStart(2, "0")).join("");
+  if (sig !== hash) return null;
+  if (nowSec() - Number(p.get("auth_date") || 0) > 7 * 86400) return null;
+  let u = null; try { u = JSON.parse(p.get("user") || "null"); } catch (e) {}
+  return u && chatIds(env).includes(String(u.id)) ? u : null;
+}
+async function appData(env, uid) {
+  const now = nowSec(), st = (await getState(env)) || {}, b = await getBms(env);
+  const link = (await env.STATE.get("link", "json")) || {}, dt = await env.STATE.get("dtek", "json");
+  let batt = null;
+  if (b && b.soc != null) {
+    await enrich(env, b, st);
+    const usable = Math.max(0, (b.remain_ah || 0) - (b.capacity_ah || 0) * RESERVE_SOC / 100);
+    const runtime = b.current < -GRID_OFF_A ? (b.avgW > 30 && b.voltage ? usable * b.voltage / b.avgW * 3600 : usable / Math.abs(b.current) * 3600)
+                  : b.current > 0.5 && b.capacity_ah && b.soc < 99 ? Math.max(0, b.capacity_ah - b.remain_ah) / b.current * 3600 : null;
+    batt = { soc: b.soc, v: b.voltage, a: b.current, w: b.current != null ? b.current * (b.voltage || 0) : 0, remain: b.remain_ah, cap: b.capacity_ah,
+      runtime, avgW: b.avgW || null, cells: b.cells, t1: b.t1, t2: b.t2, mos: b.mos_t, chg: b.chg, dis: b.dis, cycles: b.cycles, soh: b.soh,
+      balancing: b.balancing, age: b.age, err: errList(b.err || 0) };
+  }
+  const today = kyivDay(), d = b && b.st && b.st.day === today ? b.st : {};
+  let off = st.off_day === today ? (st.off_sec || 0) : 0;
+  if (st.grid_on === false && st.since) off += now - st.since;
+  return {
+    now, light: { on: st.grid_on ?? null, since: st.since || now },
+    batt, today: { in: d.in || 0, out: d.out || 0, off }, h24: (b && b.h24) || [],
+    dtek: { group: (dt && dt.group) || DTEK_GROUP, groups: (dt && dt.groups) || [], lost: !!(dt && dt.lost), days: (dt && dt.days) || {} },
+    h7: (b && b.h7) || [], yday: b && b.st && b.st.prev && b.st.prev.day === kyivDay((now - 86400) * 1000) ? b.st.prev : null,
+    inv: await appInv(env), settings: ((await env.STATE.get("notif", "json")) || {})[String(uid)] || {},
+    link: { cloud: !link.lost, inv: hhmm(link.ts), invLost: !!link.lost, boardAge: b ? b.age : null, rssi: b ? b.rssi : null,
+      bms: b ? b.online !== false : false, paused: b ? !!b.paused : false, src: (await espIsPrimary(env, b)) ? "плата · ~30 сек" : "SmartESS · до 15 мин" },
+  };
+}
+async function appInv(env) { // данные инвертора из SmartESS (для блока «Инвертор»)
+  try {
+    const pts = await readInverter(env);
+    const volts = findGridVoltage(pts);
+    return { load: num(pts, "AC output active power"), pct: num(pts, "Output load percent"), grid: volts !== null && volts >= MIN_VOLTAGE ? volts : null,
+      outV: num(pts, "AC output voltage"), outF: num(pts, "AC output frequency"), mode: modeText(pts), age: null };
+  } catch (e) { return null; }
+}
+async function handleApp(request, env, path) {
+  const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  if (path === "/app") return new Response(APP_HTML.replace("</head>", '<script src="https://telegram.org/js/telegram-web-app.js"></script></head>'),
+    { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  const user = await appUser(request, env);
+  if (!user) return json({ error: "forbidden" }, 403);
+  if (path === "/app/data") return json(await appData(env, user.id));
+  if (path === "/app/group" && request.method === "POST") { // смена группы ДТЭК (общая для дома): график перечитываем сразу, без оповещений
+    const g = String(((await request.json().catch(() => ({}))).group) || "");
+    const known = ((await env.STATE.get("dtek", "json")) || {}).groups || [];
+    if (!/^\d{1,2}\.\d$/.test(g) || (known.length && !known.includes(g))) return json({ error: "bad group" }, 400);
+    await env.STATE.put("dtek", JSON.stringify({ group: g, days: {} }));
+    try { await dtekCheck(env); } catch (e) { console.log("dtek: " + e.message); }
+    return json({ ok: true, group: g });
+  }
+  if (path === "/app/settings" && request.method === "POST") { // свои настройки оповещений у каждого
+    const body = await request.json().catch(() => ({})), all = (await env.STATE.get("notif", "json")) || {}, me = all[String(user.id)] || {};
+    for (const k of ["soc", "full", "dtek", "link", "health", "night"]) if (typeof body[k] === "boolean") me[k] = body[k];
+    all[String(user.id)] = me;
+    await env.STATE.put("notif", JSON.stringify(all));
+    return json({ ok: true, settings: me });
+  }
+  if (path === "/app/release" && request.method === "POST") {
+    await env.STATE.put("app_pause_until", String(nowSec() + APP_PAUSE_MIN * 60));
+    return json({ ok: true });
+  }
+  return json({ error: "not found" }, 404);
 }
 
 export default {
@@ -910,6 +948,7 @@ export default {
       try { await ensureWebhook(env); } catch (e) { console.log("webhook: " + e.message); }
       try { await deferSends(env, check); } catch (e) { console.log("Ошибка: " + e.message); }
       try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
+      if (new Date().getUTCMinutes() % 10 === 0) try { await deferSends(env, dtekCheck); } catch (e) { console.log("dtek: " + e.message); }
       try { if (kyivTime().startsWith("10:")) await healthDaily(env); } catch (e) { console.log("health: " + e.message); }
       // сторожевой пинг (Healthchecks.io): если бот перестанет работать, сервис сам пришлёт тревогу в Telegram
       if (env.HC_URL) try { await fetch(env.HC_URL); } catch (e) { console.log("hc: " + e.message); }
@@ -922,6 +961,7 @@ export default {
     if (request.method === "POST" && url.pathname === "/fw/upload") return fwUpload(request, env);
     if (request.method === "GET" && url.pathname === "/fw/bin") return fwServe(request, env, "bin");
     if (request.method === "GET" && url.pathname === "/fw/md5") return fwServe(request, env, "md5");
+    if (url.pathname === "/app" || url.pathname.startsWith("/app/")) return handleApp(request, env, url.pathname);
     return new Response("power-watch worker работает", { headers: { "content-type": "text/plain; charset=utf-8" } });
   },
 };
