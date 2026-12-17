@@ -772,12 +772,12 @@ function dtekCardHtml(day, ranges, old, group, head) {
 .l{font-weight:700;margin:14px 0 8px}.r{display:flex;flex-wrap:wrap;justify-content:space-between;background:#3a2a33;border-radius:14px;padding:14px 20px;margin-bottom:8px}
 .r b{font-size:26px}.r em{font-style:normal;font-weight:700;color:#ff5a5f;font-size:18px;align-self:center}.r small{width:100%;color:#ffb547;font-size:14px;margin-top:2px}
 .r.ch{background:#4a3a22}.r.ch em{color:#ffb547}.r.ok{background:#1f4a3a}
-.on{background:#1f4a3a;border-radius:14px;padding:12px 20px;font-weight:700;font-size:20px;margin-bottom:8px}
+.ons{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.on{background:#1f4a3a;border-radius:12px;padding:10px 0;text-align:center;font-weight:700;font-size:17px}
 </style></head><body><div class=h>${esc(head)}</div><div class=t>${esc(title)}</div>
 <div class=top><div style="flex:1"><span>ГРУППА</span><div class=g>${esc(group)}</div></div><div><span>Без света</span><div class=n>${hrs(off)}</div></div>${old ? `<div><span>было</span><div class="n o">${hrs(old.reduce((a, x) => a + x[1] - x[0], 0))}</div></div>` : ""}</div>
 <div class=cells>${cells}</div><div class=tk>${[0, 3, 6, 9, 12, 15, 18, 21, 24].map(x => `<span>${String(x).padStart(2, "0")}</span>`).join("")}</div>
 <div class=l>Света не будет</div>${rows}
-<div class=l>Свет есть</div>${on.map(([a, b]) => `<div class=on>${hm(a)} – ${hm(b)}</div>`).join("")}</body></html>`;
+<div class=l>Свет есть</div><div class=ons>${on.map(([a, b]) => `<div class=on>${hm(a)} – ${hm(b)}</div>`).join("")}</div></body></html>`;
 }
 async function screenshot(env, html) { // PNG или null, если браузера нет / кончились минуты на сегодня
   if (!env.BROWSER || !env.BROWSER.quickAction) return null;
