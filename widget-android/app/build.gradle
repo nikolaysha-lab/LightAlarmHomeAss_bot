@@ -1,0 +1,19 @@
+plugins { id "com.android.application" }
+android {
+    namespace "ua.nikolaysha.svet"
+    compileSdk 34
+    defaultConfig {
+        applicationId "ua.nikolaysha.svet"
+        minSdk 26
+        targetSdk 34
+        versionCode (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+        versionName "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+    signingConfigs {
+        // постоянный ключ из репозитория: новая версия ставится поверх старой, виджет не слетает
+        main { storeFile file("svet.keystore"); storePassword "svetdoma"; keyAlias "svet"; keyPassword "svetdoma" }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.main } }
+    lint { checkReleaseBuilds false; abortOnError false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

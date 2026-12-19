@@ -1,0 +1,8 @@
+<resources>
+    <!-- тень у текста, чтобы читался на светлых облаках -->
+    <style name="Sh">
+        <item name="android:shadowColor">#CC000000</item>
+        <item name="android:shadowRadius">4</item>
+        <item name="android:shadowDy">1</item>
+    </style>
+</resources>
