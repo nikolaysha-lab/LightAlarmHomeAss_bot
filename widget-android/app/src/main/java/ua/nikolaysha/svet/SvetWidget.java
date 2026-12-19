@@ -155,7 +155,8 @@ public class SvetWidget extends AppWidgetProvider {
         else if (!d.isNull("tomorrow")) { JSONObject t = d.getJSONObject("tomorrow"); foot = "завтра " + span(t); }
         else if (n == 0 && !d.isNull("last")) { SimpleDateFormat f = new SimpleDateFormat("d MMM", new Locale("ru")); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); foot = "последнее " + f.format(new Date(d.optLong("last") * 1000)); }
         // сколько строк влезает по высоте виджета (поля 24 + плашка 20 + заголовок 28 + подпись)
-        int cap = Math.max(1, Math.min(ROW.length, (hDp - 24 - 20 - 28 - 4 - (foot.isEmpty() ? 0 : 22)) / 32));
+        int avail = hDp - 24 - 20 - 32 - 4, cap = Math.max(1, Math.min(ROW.length, avail / 40));
+        if (!foot.isEmpty() && Math.min(n, cap) * 40 > avail - 24) cap = Math.max(1, (avail - 24) / 40);
         int start = n > cap ? Math.max(0, Math.min(cap >= 2 ? first - 1 : first, n - cap)) : 0;
         for (int i = 0; i < ROW.length; i++) {
             int k = start + i;
