@@ -36,8 +36,8 @@ import java.util.TimeZone;
 /** Виджет «Свет дома»: данные берёт у бота (GET /widget), рисует прозрачным поверх обоев. */
 public class SvetWidget extends AppWidgetProvider {
     static final String URL_DATA = "https://power-watch.nikolaysha.workers.dev/widget";
-    static final String OPEN_APP = "https://t.me/LightAlarmHomeAss_bot?startapp";
-    static final String OPEN_DTEK = "https://t.me/LightAlarmHomeAss_bot?start=dtek";
+    static final String OPEN_APP = "tg://resolve?domain=LightAlarmHomeAss_bot&startapp";
+    static final String OPEN_DTEK = "tg://resolve?domain=LightAlarmHomeAss_bot&start=dtek";
     static final String ACTION_REFRESH = "ua.nikolaysha.svet.REFRESH";
     static final int RED = 0xFFFF5A5F, GREEN = 0xFF3ECF7A, DIM = 0xB3FFFFFF;
     static final int[] ROW = {R.id.row0, R.id.row1, R.id.row2, R.id.row3, R.id.row4, R.id.row5};
