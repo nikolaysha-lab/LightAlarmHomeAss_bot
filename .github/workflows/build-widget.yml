@@ -1,0 +1,42 @@
+name: Build widget APK
+on:
+  push:
+    paths: ["widget-android/**", "widget-android.tgz.b64", ".github/workflows/build-widget.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # разовая распаковка: исходники пришли одним файлом, раскладываем по папкам
+      - name: Unpack sources
+        run: |
+          if [ -f widget-android.tgz.b64 ]; then
+            base64 -d widget-android.tgz.b64 | tar xz
+            git rm -q widget-android.tgz.b64
+            git add widget-android
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Исходники виджета «Свет дома»"
+            git push
+          fi
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Build
+        working-directory: widget-android
+        run: gradle --no-daemon assembleRelease
+      - name: Rename
+        run: cp widget-android/app/build/outputs/apk/release/app-release.apk svet-doma.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: svet-doma, path: svet-doma.apk }
+      # постоянная ссылка для телефона: .../releases/latest/download/svet-doma.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: widget-v${{ github.run_number }}
+          name: "Виджет «Свет дома» v${{ github.run_number }}"
+          files: svet-doma.apk
+          make_latest: true
