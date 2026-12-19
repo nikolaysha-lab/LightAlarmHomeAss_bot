@@ -102,7 +102,7 @@ public class SvetWidget extends AppWidgetProvider {
     static String span(JSONObject r) { return hm(r.optInt("a")) + "–" + (r.isNull("e") ? "…" : hm(r.optInt("e"))); }
     static String clock(long sec) { SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.US); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); return f.format(new Date(sec * 1000)); }
     static String dur(long s) { long m = Math.max(0, Math.round(s / 60.0)); return m < 60 ? m + " мин" : (m / 60) + ":" + String.format(Locale.US, "%02d", m % 60); }
-    static String lasted(long s) { long m = Math.max(0, s / 60); return m >= 2880 ? (m / 1440) + " дн" : (m / 60) + ":" + String.format(Locale.US, "%02d", m % 60); }
+    static String lasted(long s) { long m = Math.max(0, s / 60); return m < 60 ? m + " мин" : m < 2880 ? (m / 60) + " ч" : (m / 1440) + " дн"; }
 
     static Bitmap bar(int pct, int color) {
         int w = 600, h = 18; Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); Canvas cv = new Canvas(b);
@@ -127,7 +127,7 @@ public class SvetWidget extends AppWidgetProvider {
         boolean known = !d.isNull("on"), on = d.optBoolean("on"), charging = d.optBoolean("charging");
         boolean late = now - dnow > 2700;
         // статус: точка + «Нет света · 3:50»
-        String st = !known ? "Свет: ?" : (on ? "Свет есть" : "Нет света") + (d.isNull("since") ? "" : " · " + lasted(now - d.optLong("since")));
+        String st = !known ? "Свет: ?" : (on ? "Свет есть" : "Нет света") + (d.isNull("since") ? "" : " " + lasted(now - d.optLong("since")));
         SpannableString ss = new SpannableString("●  " + st);
         if (known) ss.setSpan(new ForegroundColorSpan(on ? GREEN : RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         v.setTextViewText(R.id.status, ss);
@@ -152,10 +152,10 @@ public class SvetWidget extends AppWidgetProvider {
         String foot = "";
         if (d.optBoolean("offSchedule")) foot = "отключение вне графика";
         else if (cur != null && known && !on) foot = !d.isNull("forecast") ? "к " + hm(cur.optInt("e")) + " заряд ~" + d.optInt("forecast") + "%" : "включат в " + hm(cur.optInt("e"));
-        else if (first == n && !d.isNull("tomorrow")) { JSONObject t = d.getJSONObject("tomorrow"); foot = "завтра " + span(t); }
+        else if (!d.isNull("tomorrow")) { JSONObject t = d.getJSONObject("tomorrow"); foot = "завтра " + span(t); }
         else if (n == 0 && !d.isNull("last")) { SimpleDateFormat f = new SimpleDateFormat("d MMM", new Locale("ru")); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); foot = "последнее " + f.format(new Date(d.optLong("last") * 1000)); }
         // сколько строк влезает по высоте виджета (поля 24 + плашка 20 + заголовок 28 + подпись)
-        int cap = Math.max(1, Math.min(ROW.length, (hDp - 24 - 20 - 28 - (foot.isEmpty() ? 0 : 20)) / 26));
+        int cap = Math.max(1, Math.min(ROW.length, (hDp - 24 - 20 - 28 - 4 - (foot.isEmpty() ? 0 : 22)) / 32));
         int start = n > cap ? Math.max(0, Math.min(cap >= 2 ? first - 1 : first, n - cap)) : 0;
         for (int i = 0; i < ROW.length; i++) {
             int k = start + i;
