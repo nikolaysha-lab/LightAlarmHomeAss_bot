@@ -118,11 +118,11 @@ public class SvetWidget extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(c, 3, new Intent(c, SvetWidget.class).setAction(ACTION_REFRESH), PendingIntent.FLAG_IMMUTABLE));
         String s = c.getSharedPreferences("svet", 0).getString("data", null);
         if (s == null) { v.setTextViewText(R.id.sub, "нет связи с ботом"); return v; }
-        try { fill(v, new JSONObject(s), hDp); } catch (Exception e) { v.setTextViewText(R.id.sub, "ошибка данных"); }
+        try { fill(v, new JSONObject(s), hDp, c.getSharedPreferences("svet", 0).getLong("got", 0)); } catch (Exception e) { v.setTextViewText(R.id.sub, "ошибка данных"); }
         return v;
     }
 
-    static void fill(RemoteViews v, JSONObject d, int hDp) throws Exception {
+    static void fill(RemoteViews v, JSONObject d, int hDp, long got) throws Exception {
         long now = System.currentTimeMillis() / 1000, dnow = d.optLong("now", now);
         boolean known = !d.isNull("on"), on = d.optBoolean("on"), charging = d.optBoolean("charging");
         boolean late = now - dnow > 2700;
@@ -154,6 +154,7 @@ public class SvetWidget extends AppWidgetProvider {
         else if (cur != null && known && !on) foot = !d.isNull("forecast") ? "к " + hm(cur.optInt("e")) + " заряд ~" + d.optInt("forecast") + "%" : "включат в " + hm(cur.optInt("e"));
         else if (!d.isNull("tomorrow")) { JSONObject t = d.getJSONObject("tomorrow"); foot = "завтра " + span(t); }
         else if (n == 0 && !d.isNull("last")) { SimpleDateFormat f = new SimpleDateFormat("d MMM", new Locale("ru")); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); foot = "последнее " + f.format(new Date(d.optLong("last") * 1000)); }
+        if (foot.isEmpty() && got > 0) foot = "обновлено " + clock(got / 1000); // видно, если телефон не даёт обновляться
         // сколько строк влезает по высоте виджета (поля 24 + плашка 20 + заголовок 28 + подпись)
         int avail = hDp - 24 - 20 - 32 - 4, cap = Math.max(1, Math.min(ROW.length, avail / 40));
         if (!foot.isEmpty() && Math.min(n, cap) * 40 > avail - 24) cap = Math.max(1, (avail - 24) / 40);
