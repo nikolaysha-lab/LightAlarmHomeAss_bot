@@ -10,6 +10,13 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
+        <receiver android:name=".QrWidget" android:exported="true" android:label="QR для работы">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/qr_info" />
+        </receiver>
+        <activity android:name=".QrActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:screenOrientation="portrait" android:excludeFromRecents="true" android:taskAffinity="" />
         <service android:name=".UpdateJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
     </application>
 </manifest>
