@@ -6,8 +6,8 @@ android {
         applicationId "ua.nikolaysha.svet"
         minSdk 26
         targetSdk 34
-        versionCode (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
-        versionName "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+        versionName = "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
     signingConfigs {
         // постоянный ключ из репозитория: новая версия ставится поверх старой, виджет не слетает
