@@ -935,6 +935,7 @@ async function widgetData(env) {
   if (tom && days[tom].length) { out.tomorrow = { a: days[tom][0][0], e: days[tom][0][1] }; out.tom = days[tom].map(([a, e]) => ({ a, e })); }
   const lastFact = facts.length ? facts[facts.length - 1][0] : ((b && b.h24) || []).filter(q => q[3]).map(q => q[0]).pop();
   out.last = lastFact ? Math.round(lastFact) : (st.out && st.out.at ? Math.round(st.out.at) : null);
+  try { const me = await (await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/getMe`)).json(); out.bot = (me.result && me.result.username) || null; } catch (e) { out.bot = null; } // имя бота для ссылок из виджета
   return out;
 }
 
