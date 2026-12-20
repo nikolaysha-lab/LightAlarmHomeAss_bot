@@ -134,7 +134,9 @@ public class SettingsActivity extends Activity {
         java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("d MMM HH:mm", new java.util.Locale("ru"));
         diag.setText("Последнее обновление: " + (got == 0 ? "ещё не было" : f.format(new java.util.Date(got)))
                 + "\nПоследняя попытка: " + (tr == 0 ? "ещё не было" : f.format(new java.util.Date(tr)) + (err.isEmpty() ? " — успешно" : " — ошибка: " + err))
-                + "\nФоновое обновление раз в 15 мин: " + (job ? "включено" : "не запланировано"));
+                + "\nФоновое обновление раз в 15 мин: " + (job ? "включено" : "не запланировано")
+                + "\nВиджетов на экране: " + d.getInt("widgets", -1) + ", перерисован: " + (d.getLong("drawn", 0) == 0 ? "ещё нет" : f.format(new java.util.Date(d.getLong("drawn", 0))))
+                + (d.getString("renderErr", "").isEmpty() ? "" : "\nОшибка рисования: " + d.getString("renderErr", "")));
     }
 
     TextView alphaLabel, sizeLabel;

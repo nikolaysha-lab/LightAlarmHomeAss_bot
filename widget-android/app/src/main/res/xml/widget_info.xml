@@ -8,6 +8,4 @@
     android:initialLayout="@layout/widget"
     android:previewLayout="@layout/widget"
     android:description="@string/desc"
-    android:configure="ua.nikolaysha.svet.SettingsActivity"
-    android:widgetFeatures="reconfigurable|configuration_optional"
     android:widgetCategory="home_screen" />

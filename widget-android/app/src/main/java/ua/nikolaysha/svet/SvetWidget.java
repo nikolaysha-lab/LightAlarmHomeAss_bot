@@ -102,11 +102,16 @@ public class SvetWidget extends AppWidgetProvider {
         schedule(c); // если задачу сбросили (например, «Остановить» в настройках) — поставим заново
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         int[] ids = m.getAppWidgetIds(new ComponentName(c, SvetWidget.class));
+        String err = "";
         for (int id : ids) {
-            android.os.Bundle o = m.getAppWidgetOptions(id);
-            int hDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180), wDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320);
-            m.updateAppWidget(id, build(c, hDp, wDp));
+            try {
+                android.os.Bundle o = m.getAppWidgetOptions(id);
+                int hDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180), wDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320);
+                m.updateAppWidget(id, build(c, hDp, wDp));
+            } catch (Throwable x) { err = x.getClass().getSimpleName() + ": " + x.getMessage(); }
         }
+        // для раздела «Обновление» в настройках: сколько виджетов и удалось ли их нарисовать
+        c.getSharedPreferences("svet", 0).edit().putInt("widgets", ids.length).putString("renderErr", err).putLong("drawn", System.currentTimeMillis()).apply();
     }
 
     static PendingIntent link(Context c, String url, int code) {
