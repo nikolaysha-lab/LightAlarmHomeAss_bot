@@ -528,6 +528,20 @@ async function tgSendAll(env, text, mode, kb, kind) {
   }
   if (sent && !ok) throw new Error("Telegram не принял сообщение — проверьте TG_TOKEN и TG_CHAT_ID");
 }
+// ---------- новая версия приложения-виджета: GitHub собрал APK → ссылка в бот всем ----------
+// Смотрим, куда ведёт «последний релиз» (обычная страница, без лимитов API); пишем в KV только когда версия сменилась
+const APK_URL = "https://github.com/nikolaysha-lab/LightAlarmHomeAss_bot/releases/latest/download/svet-doma.apk";
+async function appRelease(env) {
+  const r = await fetch("https://github.com/nikolaysha-lab/LightAlarmHomeAss_bot/releases/latest", { redirect: "manual", headers: { "user-agent": "power-watch" } });
+  const m = (r.headers.get("location") || "").match(/\/tag\/(widget-v(\d+))$/);
+  if (!m) return;
+  const last = await env.STATE.get("apk_tag");
+  if (last === m[1]) return;
+  await env.STATE.put("apk_tag", m[1]);
+  if (!last) return; // первый запуск — просто запоминаем текущую версию
+  await tgSendAll(env, `📲 <b>Виджет «Свет дома» обновился</b> — версия 1.${m[2]}\nОткрой ссылку на телефоне и поставь поверх старой — виджеты и настройки останутся.`,
+    SILENT, { inline_keyboard: [[{ text: "⬇️ Скачать APK", url: APK_URL }]] });
+}
 async function webhookSecret(env) { return (await sha1("pw-" + env.TG_TOKEN)).slice(0, 32); }
 async function ensureWebhook(env) {
   if (!env.WORKER_URL) return;
@@ -935,7 +949,6 @@ async function widgetData(env) {
   if (tom && days[tom].length) { out.tomorrow = { a: days[tom][0][0], e: days[tom][0][1] }; out.tom = days[tom].map(([a, e]) => ({ a, e })); }
   const lastFact = facts.length ? facts[facts.length - 1][0] : ((b && b.h24) || []).filter(q => q[3]).map(q => q[0]).pop();
   out.last = lastFact ? Math.round(lastFact) : (st.out && st.out.at ? Math.round(st.out.at) : null);
-  try { const me = await (await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/getMe`)).json(); out.bot = (me.result && me.result.username) || null; } catch (e) { out.bot = null; } // имя бота для ссылок из виджета
   return out;
 }
 
@@ -1026,6 +1039,7 @@ export default {
       try { await deferSends(env, check); } catch (e) { console.log("Ошибка: " + e.message); }
       try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 0) try { await deferSends(env, dtekCheck); } catch (e) { console.log("dtek: " + e.message); }
+      if (new Date().getUTCMinutes() % 10 === 5) try { await deferSends(env, appRelease); } catch (e) { console.log("apk: " + e.message); }
       try { if (kyivTime().startsWith("10:")) await healthDaily(env); } catch (e) { console.log("health: " + e.message); }
       // сторожевой пинг (Healthchecks.io): если бот перестанет работать, сервис сам пришлёт тревогу в Telegram
       if (env.HC_URL) try { await fetch(env.HC_URL); } catch (e) { console.log("hc: " + e.message); }
