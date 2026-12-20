@@ -1,0 +1,179 @@
+package ua.nikolaysha.svet;
+
+import android.app.Activity;
+import android.appwidget.AppWidgetManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+/** Настройки вида виджета «Свет дома»: подложка (цвет и прозрачность), цвет текста, размер текста. Меняется сразу. */
+public class SettingsActivity extends Activity {
+    static final int[] COLORS = {0xFF0E1620, 0xFF1B2A41, 0xFF3A3F47, 0xFF2E4A3A, 0xFFE9EDF2, 0xFFFFFFFF};
+    static final String[] NAMES = {"Тёмная", "Синяя", "Графит", "Зелёная", "Светлая", "Белая"};
+    SharedPreferences u;
+    int widgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    LinearLayout swatches;
+    Button inkLight, inkDark;
+    float dp;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        u = SvetWidget.ui(this);
+        dp = getResources().getDisplayMetrics().density;
+        Bundle e = getIntent().getExtras();
+        if (e != null) widgetId = e.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+        done(); // даже если просто закрыть экран — виджет останется
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(px(20), px(24), px(20), px(24));
+        col.setBackgroundColor(0xFF0F2233);
+
+        col.addView(text("Настройки виджета", 22, true));
+        col.addView(text("Меняется сразу — можно выйти на рабочий стол и посмотреть", 14, false));
+
+        col.addView(head("Подложка"));
+        swatches = new LinearLayout(this);
+        swatches.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < COLORS.length; i++) {
+            final int k = i;
+            TextView s = new TextView(this);
+            s.setText(NAMES[i]); s.setTextSize(11); s.setGravity(Gravity.CENTER | Gravity.BOTTOM);
+            s.setTextColor(Color.luminance(COLORS[i]) > 0.5f ? 0xFF141A22 : Color.WHITE);
+            s.setPadding(0, 0, 0, px(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, px(56), 1);
+            lp.setMargins(px(3), 0, px(3), 0);
+            s.setOnClickListener(x -> {
+                u.edit().putInt("bg", COLORS[k]).apply();
+                if (u.getInt("alpha", 0) == 0) { u.edit().putInt("alpha", 60).apply(); alphaBar.setProgress(60); }
+                // светлая подложка — сразу тёмный текст
+                setDark(Color.luminance(COLORS[k]) > 0.5f);
+                paint(); apply();
+            });
+            swatches.addView(s, lp);
+        }
+        col.addView(swatches);
+
+        alphaLabel = text("", 15, false);
+        col.addView(alphaLabel);
+        alphaBar = new SeekBar(this);
+        alphaBar.setMax(100);
+        alphaBar.setProgress(u.getInt("alpha", 0));
+        alphaBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { u.edit().putInt("alpha", p).apply(); paint(); apply(); } }
+            public void onStartTrackingTouch(SeekBar s) { }
+            public void onStopTrackingTouch(SeekBar s) { }
+        });
+        col.addView(alphaBar);
+
+        col.addView(head("Текст"));
+        LinearLayout ink = new LinearLayout(this);
+        inkLight = new Button(this); inkLight.setText("Светлый");
+        inkDark = new Button(this); inkDark.setText("Тёмный");
+        inkLight.setOnClickListener(x -> { setDark(false); paint(); apply(); });
+        inkDark.setOnClickListener(x -> { setDark(true); paint(); apply(); });
+        ink.addView(inkLight, new LinearLayout.LayoutParams(0, -2, 1));
+        ink.addView(inkDark, new LinearLayout.LayoutParams(0, -2, 1));
+        col.addView(ink);
+        col.addView(text("Тёмный — для светлых обоев", 13, false));
+
+        sizeLabel = text("", 15, false);
+        sizeLabel.setPadding(0, px(18), 0, 0);
+        col.addView(sizeLabel);
+        SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setMax(90); // 70%…160%
+        sizeBar.setProgress(u.getInt("scale", 100) - 70);
+        sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { u.edit().putInt("scale", p + 70).apply(); paint(); } }
+            public void onStartTrackingTouch(SeekBar s) { }
+            public void onStopTrackingTouch(SeekBar s) { apply(); }
+        });
+        col.addView(sizeBar);
+
+        Button reset = new Button(this); reset.setText("Как было (прозрачно, светлый текст, 100%)");
+        reset.setOnClickListener(x -> { u.edit().clear().apply(); alphaBar.setProgress(0); sizeBar.setProgress(30); paint(); apply(); });
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2); rp.topMargin = px(24);
+        col.addView(reset, rp);
+        Button ok = new Button(this); ok.setText("Готово");
+        ok.setOnClickListener(x -> { apply(); finish(); });
+        col.addView(ok, new LinearLayout.LayoutParams(-1, -2));
+
+        // проверка обновлений: видно, когда последний раз получилось и почему нет
+        col.addView(head("Обновление"));
+        diag = text("", 13, false);
+        col.addView(diag);
+        Button now = new Button(this); now.setText("Обновить сейчас");
+        now.setOnClickListener(x -> { diag.setText("обновляю…"); new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(this::showDiag); }).start(); });
+        col.addView(now, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(0xFF0F2233);
+        sv.addView(col);
+        setContentView(sv);
+        paint();
+        showDiag();
+    }
+
+    TextView diag;
+
+    void showDiag() {
+        SharedPreferences d = getSharedPreferences("svet", 0);
+        long got = d.getLong("got", 0), tr = d.getLong("try", 0);
+        String err = d.getString("err", "");
+        android.app.job.JobScheduler js = getSystemService(android.app.job.JobScheduler.class);
+        boolean job = js != null && js.getPendingJob(1) != null;
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("d MMM HH:mm", new java.util.Locale("ru"));
+        diag.setText("Последнее обновление: " + (got == 0 ? "ещё не было" : f.format(new java.util.Date(got)))
+                + "\nПоследняя попытка: " + (tr == 0 ? "ещё не было" : f.format(new java.util.Date(tr)) + (err.isEmpty() ? " — успешно" : " — ошибка: " + err))
+                + "\nФоновое обновление раз в 15 мин: " + (job ? "включено" : "не запланировано"));
+    }
+
+    TextView alphaLabel, sizeLabel;
+    SeekBar alphaBar;
+
+    int px(int v) { return Math.round(v * dp); }
+
+    TextView text(String s, int sp, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s); t.setTextSize(sp); t.setTextColor(bold ? Color.WHITE : 0xCCFFFFFF);
+        if (bold) t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(0, px(4), 0, px(4));
+        return t;
+    }
+
+    TextView head(String s) { TextView t = text(s, 17, true); t.setPadding(0, px(22), 0, px(8)); return t; }
+
+    void setDark(boolean d) { u.edit().putBoolean("dark", d).apply(); }
+
+    /** Обновить вид самого экрана настроек: выбранная подложка, кнопки текста, подписи */
+    void paint() {
+        int sel = u.getInt("bg", COLORS[0]), a = u.getInt("alpha", 0);
+        for (int i = 0; i < swatches.getChildCount(); i++) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(COLORS[i]); g.setCornerRadius(px(12));
+            if (COLORS[i] == sel && a > 0) g.setStroke(px(3), 0xFF3ECF7A); else g.setStroke(px(1), 0x33FFFFFF);
+            swatches.getChildAt(i).setBackground(g);
+        }
+        alphaLabel.setText(a == 0 ? "Подложка: нет (полностью прозрачно)" : "Непрозрачность подложки: " + a + "%");
+        alphaLabel.setPadding(0, px(14), 0, 0);
+        boolean d = u.getBoolean("dark", false);
+        inkLight.setAlpha(d ? 0.5f : 1f); inkDark.setAlpha(d ? 1f : 0.5f);
+        sizeLabel.setText("Размер текста: " + u.getInt("scale", 100) + "%");
+    }
+
+    void apply() { SvetWidget.renderAll(this); }
+
+    void done() {
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return;
+        setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId));
+    }
+}

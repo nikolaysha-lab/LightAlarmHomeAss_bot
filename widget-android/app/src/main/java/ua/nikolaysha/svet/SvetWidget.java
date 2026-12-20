@@ -18,6 +18,8 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StrikethroughSpan;
+import android.content.SharedPreferences;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -44,8 +46,12 @@ public class SvetWidget extends AppWidgetProvider {
     static final int[] ROW_T = {R.id.row0t, R.id.row1t, R.id.row2t, R.id.row3t, R.id.row4t, R.id.row5t};
     static final int[] ROW_S = {R.id.row0s, R.id.row1s, R.id.row2s, R.id.row3s, R.id.row4s, R.id.row5s};
 
-    @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { schedule(c); renderAll(c); refreshAsync(c, null); }
-    @Override public void onEnabled(Context c) { schedule(c); }
+    /** Система будит виджет раз в 30 мин (страховка, если фоновая задача слетела): качаем, только если данные старше 10 мин */
+    @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+        schedule(c);
+        long got = c.getSharedPreferences("svet", 0).getLong("got", 0);
+        if (System.currentTimeMillis() - got < 10 * 60 * 1000L) renderAll(c); else refreshAsync(c, goAsync());
+    }
     @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, android.os.Bundle o) { renderAll(c); }
     @Override public void onDisabled(Context c) { c.getSystemService(JobScheduler.class).cancel(1); }
 
@@ -59,13 +65,21 @@ public class SvetWidget extends AppWidgetProvider {
     /** Обновление раз в 15 минут (чаще Android не даёт) — только когда есть сеть */
     static void schedule(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js.getPendingJob(1) != null) return;
+        if (js == null || js.getPendingJob(1) != null) return;
         js.schedule(new JobInfo.Builder(1, new ComponentName(c, UpdateJob.class))
                 .setPeriodic(15 * 60 * 1000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
     }
 
+    /** Скачать и перерисовать в отдельном потоке; pr держит процесс живым, пока не закончим */
     static void refreshAsync(Context c, PendingResult pr) {
-        new Thread(() -> { try { fetch(c); } catch (Exception ignored) { } renderAll(c); if (pr != null) pr.finish(); }).start();
+        new Thread(() -> { fetchSafe(c); renderAll(c); if (pr != null) pr.finish(); }).start();
+    }
+
+    /** То же, что fetch, но без исключений; время и причину неудачи запоминаем — их видно в настройках */
+    static boolean fetchSafe(Context c) {
+        android.content.SharedPreferences.Editor e = c.getSharedPreferences("svet", 0).edit().putLong("try", System.currentTimeMillis());
+        try { boolean ok = fetch(c); e.putString("err", ok ? "" : "бот ответил не так").apply(); return ok; }
+        catch (Exception x) { e.putString("err", x.getClass().getSimpleName() + (x.getMessage() == null ? "" : ": " + x.getMessage())).apply(); return false; }
     }
 
     /** Скачать данные у бота и сохранить; при ошибке остаются прежние */
@@ -85,11 +99,13 @@ public class SvetWidget extends AppWidgetProvider {
     }
 
     static void renderAll(Context c) {
+        schedule(c); // если задачу сбросили (например, «Остановить» в настройках) — поставим заново
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         int[] ids = m.getAppWidgetIds(new ComponentName(c, SvetWidget.class));
         for (int id : ids) {
-            int hDp = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180);
-            m.updateAppWidget(id, build(c, hDp));
+            android.os.Bundle o = m.getAppWidgetOptions(id);
+            int hDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180), wDp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320);
+            m.updateAppWidget(id, build(c, hDp, wDp));
         }
     }
 
@@ -104,30 +120,50 @@ public class SvetWidget extends AppWidgetProvider {
     static String dur(long s) { long m = Math.max(0, Math.round(s / 60.0)); return m < 60 ? m + " мин" : (m / 60) + ":" + String.format(Locale.US, "%02d", m % 60); }
     static String lasted(long s) { long m = Math.max(0, s / 60); return m < 60 ? m + " мин" : m < 2880 ? (m / 60) + " ч" : (m / 1440) + " дн"; }
 
-    static Bitmap bar(int pct, int color) {
+    static Bitmap bar(int pct, int color, int track) {
         int w = 600, h = 18; Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); Canvas cv = new Canvas(b);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); p.setColor(0x4DFFFFFF); cv.drawRoundRect(new RectF(0, 0, w, h), h / 2f, h / 2f, p);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); p.setColor(track); cv.drawRoundRect(new RectF(0, 0, w, h), h / 2f, h / 2f, p);
         p.setColor(color); cv.drawRoundRect(new RectF(0, 0, Math.max(h, w * Math.max(0, Math.min(100, pct)) / 100f), h), h / 2f, h / 2f, p);
         return b;
     }
 
-    static RemoteViews build(Context c, int hDp) {
-        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget);
+    /** Настройки вида (экран «Настройки виджета»): тёмный текст, цвет и непрозрачность подложки, размер текста */
+    static SharedPreferences ui(Context c) { return c.getSharedPreferences("ui", 0); }
+
+    static void size(RemoteViews v, int id, float sp) { v.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, sp); }
+
+    static RemoteViews build(Context c, int hDp, int wDp) {
+        SharedPreferences u = ui(c);
+        boolean dark = u.getBoolean("dark", false);
+        int alpha = u.getInt("alpha", 0), bgc = u.getInt("bg", 0xFF0E1620);
+        float sc = u.getInt("scale", 100) / 100f;
+        RemoteViews v = new RemoteViews(c.getPackageName(), dark ? R.layout.widget_dark : R.layout.widget);
+        if (alpha > 0) {
+            v.setViewVisibility(R.id.bg, View.VISIBLE);
+            v.setInt(R.id.bg, "setColorFilter", bgc | 0xFF000000);
+            v.setInt(R.id.bg, "setImageAlpha", Math.round(alpha * 2.55f));
+        }
+        size(v, R.id.status, 20 * sc); size(v, R.id.sub, 20 * sc); size(v, R.id.title, 18 * sc);
+        size(v, R.id.foot, 17 * sc); size(v, R.id.empty, 26 * sc);
+        // время отключения: крупно, но так, чтобы «15:30–22:30» влезло по ширине плашки
+        float plateW = (wDp - 24) * 1.15f / 2.15f - 32, rowSp = Math.max(14, Math.min(26 * sc, plateW / 5.9f));
+        for (int i = 0; i < ROW.length; i++) { size(v, ROW_T[i], rowSp); size(v, ROW_S[i], 16 * sc); }
         v.setOnClickPendingIntent(R.id.left, link(c, OPEN_APP, 1));
         v.setOnClickPendingIntent(R.id.plate, link(c, OPEN_DTEK, 2));
         v.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(c, 3, new Intent(c, SvetWidget.class).setAction(ACTION_REFRESH), PendingIntent.FLAG_IMMUTABLE));
         String s = c.getSharedPreferences("svet", 0).getString("data", null);
         if (s == null) { v.setTextViewText(R.id.sub, "нет связи с ботом"); return v; }
-        try { fill(v, new JSONObject(s), hDp, c.getSharedPreferences("svet", 0).getLong("got", 0)); } catch (Exception e) { v.setTextViewText(R.id.sub, "ошибка данных"); }
+        try { fill(v, new JSONObject(s), hDp, c.getSharedPreferences("svet", 0).getLong("got", 0), dark, sc, rowSp); } catch (Exception e) { v.setTextViewText(R.id.sub, "ошибка данных"); }
         return v;
     }
 
-    static void fill(RemoteViews v, JSONObject d, int hDp, long got) throws Exception {
+    static void fill(RemoteViews v, JSONObject d, int hDp, long got, boolean dark, float sc, float rowSp) throws Exception {
+        int ink = dark ? 0xFF141A22 : 0xFFFFFFFF, dim = dark ? 0x8C141A22 : DIM, soft = dark ? 0xCC141A22 : 0xD9FFFFFF;
         long now = System.currentTimeMillis() / 1000, dnow = d.optLong("now", now);
         boolean known = !d.isNull("on"), on = d.optBoolean("on"), charging = d.optBoolean("charging");
         boolean late = now - dnow > 2700;
         // статус: точка + «Нет света · 3:50»
-        String st = !known ? "Свет: ?" : (on ? "Свет есть" : "Нет света") + (d.isNull("since") ? "" : " " + lasted(now - d.optLong("since")));
+        String st = !known ? "Свет: ?" : (on ? "Свет есть" : "Нет света" + (d.isNull("since") ? "" : " " + lasted(now - d.optLong("since")))); // важно только, сколько света нет
         SpannableString ss = new SpannableString("●  " + st);
         if (known) ss.setSpan(new ForegroundColorSpan(on ? GREEN : RED), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         v.setTextViewText(R.id.status, ss);
@@ -137,7 +173,7 @@ public class SvetWidget extends AppWidgetProvider {
         if (soc >= 0) ps.setSpan(new RelativeSizeSpan(0.42f), ps.length() - 2, ps.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         v.setTextViewText(R.id.pct, ps);
         boolean green = charging || (on && soc >= 99);
-        v.setImageViewBitmap(R.id.bar, bar(Math.max(soc, 0), green ? GREEN : RED));
+        v.setImageViewBitmap(R.id.bar, bar(Math.max(soc, 0), green ? GREEN : RED, dark ? 0x26000000 : 0x4DFFFFFF));
         String sub = late ? "данные от " + clock(dnow)
                 : !d.isNull("until") ? (charging ? "полная к " : "хватит до ") + clock(d.optLong("until"))
                 : soc >= 99 ? "батарея заряжена" : on ? "заряжается" : "считаю время…";
@@ -156,8 +192,9 @@ public class SvetWidget extends AppWidgetProvider {
         else if (n == 0 && !d.isNull("last")) { SimpleDateFormat f = new SimpleDateFormat("d MMM", new Locale("ru")); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); foot = "последнее " + f.format(new Date(d.optLong("last") * 1000)); }
         if (foot.isEmpty() && got > 0) foot = "обновлено " + clock(got / 1000); // видно, если телефон не даёт обновляться
         // сколько строк влезает по высоте виджета (поля 24 + плашка 20 + заголовок 28 + подпись)
-        int avail = hDp - 24 - 20 - 32 - 4, cap = Math.max(1, Math.min(ROW.length, avail / 40));
-        if (!foot.isEmpty() && Math.min(n, cap) * 40 > avail - 24) cap = Math.max(1, (avail - 24) / 40);
+        int rowH = Math.round(rowSp * 1.2f + 16 * sc * 1.3f + 8), footH = Math.round(17 * sc * 1.35f + 4);
+        int avail = hDp - 24 - 20 - Math.max(32, Math.round(18 * sc * 1.4f)) - 4, cap = Math.max(1, Math.min(ROW.length, avail / rowH));
+        if (!foot.isEmpty() && Math.min(n, cap) * rowH > avail - footH) cap = Math.max(1, (avail - footH) / rowH);
         int start = n > cap ? Math.max(0, Math.min(cap >= 2 ? first - 1 : first, n - cap)) : 0;
         for (int i = 0; i < ROW.length; i++) {
             int k = start + i;
@@ -168,10 +205,11 @@ public class SvetWidget extends AppWidgetProvider {
             boolean past = state.equals("done") || state.equals("skipped");
             if (state.equals("skipped")) t.setSpan(new StrikethroughSpan(), 0, t.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             v.setTextViewText(ROW_T[i], t);
-            v.setTextColor(ROW_T[i], past ? DIM : 0xFFFFFFFF);
+            v.setTextColor(ROW_T[i], past ? dim : ink);
             v.setTextViewText(ROW_S[i], state.equals("done") ? "✓" : state.equals("now") ? "сейчас" : state.equals("next") ? "через " + dur(r.optLong("in") - (now - dnow)) : "");
-            v.setTextColor(ROW_S[i], past ? DIM : 0xD9FFFFFF);
-            v.setInt(ROW[i], "setBackgroundResource", state.equals("now") ? R.drawable.now_bg : R.drawable.none_bg);
+            v.setTextColor(ROW_S[i], past ? dim : soft);
+            v.setViewVisibility(ROW_S[i], state.equals("skipped") ? View.GONE : View.VISIBLE);
+            v.setInt(ROW[i], "setBackgroundResource", state.equals("now") ? (dark ? R.drawable.now_bg_dark : R.drawable.now_bg) : R.drawable.none_bg);
         }
         boolean empty = n == 0;
         v.setTextViewText(R.id.title, empty ? "График ДТЭК" : "Отключения сегодня");
