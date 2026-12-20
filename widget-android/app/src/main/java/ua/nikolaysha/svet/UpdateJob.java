@@ -6,6 +6,7 @@ import android.app.job.JobService;
 /** Фоновое обновление раз в 15 минут */
 public class UpdateJob extends JobService {
     @Override public boolean onStartJob(JobParameters p) {
+        SvetWidget.crashLog(this);
         new Thread(() -> {
             boolean ok = SvetWidget.fetchSafe(this);
             SvetWidget.renderAll(this);

@@ -27,6 +27,7 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        SvetWidget.crashLog(this);
         u = SvetWidget.ui(this);
         dp = getResources().getDisplayMetrics().density;
         Bundle e = getIntent().getExtras();
@@ -138,7 +139,9 @@ public class SettingsActivity extends Activity {
                 + "\nПоследняя попытка: " + (tr == 0 ? "ещё не было" : f.format(new java.util.Date(tr)) + (err.isEmpty() ? " — успешно" : " — ошибка: " + err))
                 + "\nФоновое обновление раз в 15 мин: " + (job ? "включено" : "не запланировано")
                 + "\nВиджетов на экране: " + d.getInt("widgets", -1) + ", перерисован: " + (d.getLong("drawn", 0) == 0 ? "ещё нет" : f.format(new java.util.Date(d.getLong("drawn", 0))))
-                + (d.getString("renderErr", "").isEmpty() ? "" : "\nОшибка рисования: " + d.getString("renderErr", "")));
+                + (d.getString("renderErr", "").isEmpty() ? "" : "\nОшибка рисования: " + d.getString("renderErr", ""))
+                + (d.getString("jobErr", "").isEmpty() ? "" : "\nОшибка фоновой задачи: " + d.getString("jobErr", ""))
+                + (d.getString("crash", "").isEmpty() ? "" : "\n\nПоследний сбой: " + d.getString("crash", "")));
     }
 
     TextView alphaLabel, sizeLabel;

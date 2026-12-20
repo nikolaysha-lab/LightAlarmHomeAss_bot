@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Android 14: без него фоновую задачу «только при наличии сети» поставить нельзя (сбой) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application android:label="Свет дома" android:icon="@drawable/ic_app" android:allowBackup="true">
         <receiver android:name=".SvetWidget" android:exported="true">
             <intent-filter>

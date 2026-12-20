@@ -56,6 +56,7 @@ public class SvetWidget extends AppWidgetProvider {
     @Override public void onDisabled(Context c) { c.getSystemService(JobScheduler.class).cancel(1); }
 
     @Override public void onReceive(Context c, Intent i) {
+        crashLog(c);
         super.onReceive(c, i);
         String a = i.getAction();
         if (ACTION_REFRESH.equals(a)) refreshAsync(c, goAsync());
@@ -64,10 +65,29 @@ public class SvetWidget extends AppWidgetProvider {
 
     /** Обновление раз в 15 минут (чаще Android не даёт) — только когда есть сеть */
     static void schedule(Context c) {
-        JobScheduler js = c.getSystemService(JobScheduler.class);
-        if (js == null || js.getPendingJob(1) != null) return;
-        js.schedule(new JobInfo.Builder(1, new ComponentName(c, UpdateJob.class))
-                .setPeriodic(15 * 60 * 1000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
+        try {
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (js == null || js.getPendingJob(1) != null) return;
+            js.schedule(new JobInfo.Builder(1, new ComponentName(c, UpdateJob.class))
+                    .setPeriodic(15 * 60 * 1000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
+        } catch (Throwable x) { c.getSharedPreferences("svet", 0).edit().putString("jobErr", x.toString()).apply(); }
+    }
+
+    /** Любой сбой приложения записываем (видно в настройках, раздел «Обновление»), чтобы понять причину */
+    static void crashLog(Context c) {
+        Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        if (prev instanceof CrashLog) return;
+        Thread.setDefaultUncaughtExceptionHandler(new CrashLog(c.getApplicationContext(), prev));
+    }
+    static class CrashLog implements Thread.UncaughtExceptionHandler {
+        final Context c; final Thread.UncaughtExceptionHandler prev;
+        CrashLog(Context c, Thread.UncaughtExceptionHandler prev) { this.c = c; this.prev = prev; }
+        @Override public void uncaughtException(Thread t, Throwable e) {
+            java.io.StringWriter w = new java.io.StringWriter(); e.printStackTrace(new java.io.PrintWriter(w));
+            String s = w.toString();
+            c.getSharedPreferences("svet", 0).edit().putString("crash", new SimpleDateFormat("d.MM HH:mm", Locale.US).format(new Date()) + " " + s.substring(0, Math.min(700, s.length()))).commit();
+            if (prev != null) prev.uncaughtException(t, e);
+        }
     }
 
     /** Скачать и перерисовать в отдельном потоке; pr держит процесс живым, пока не закончим */
