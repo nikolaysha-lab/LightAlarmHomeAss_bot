@@ -121,6 +121,8 @@ public class SettingsActivity extends Activity {
         setContentView(sv);
         paint();
         showDiag();
+        // открыли приложение — сразу оживляем виджет: ставим фоновое обновление, качаем данные и перерисовываем
+        new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(this::showDiag); }).start();
     }
 
     TextView diag;
