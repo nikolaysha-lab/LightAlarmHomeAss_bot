@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- цвета QR-виджета для Android до 12: постоянные (тёплый светлый, как кнопки WLED) -->
+<resources>
+    <color name="qr_bg">#FFF8EFE8</color>
+    <color name="qr_fg">#FF2B2522</color>
+</resources>
