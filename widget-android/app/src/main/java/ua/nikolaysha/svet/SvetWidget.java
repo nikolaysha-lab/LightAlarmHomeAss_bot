@@ -119,7 +119,6 @@ public class SvetWidget extends AppWidgetProvider {
     }
 
     static void renderAll(Context c) {
-        QrWidget.renderAll(c); // заодно QR, чтобы нажатие всегда открывало его на весь экран
         schedule(c); // если задачу сбросили (например, «Остановить» в настройках) — поставим заново
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         int[] ids = m.getAppWidgetIds(new ComponentName(c, SvetWidget.class));

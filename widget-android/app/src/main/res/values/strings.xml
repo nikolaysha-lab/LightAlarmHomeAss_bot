@@ -1,4 +1,3 @@
 <resources>
     <string name="desc">Свет, заряд батареи и отключения ДТЭК</string>
-    <string name="qr_desc">Рабочий QR-код; нажми — откроется на весь экран</string>
 </resources>

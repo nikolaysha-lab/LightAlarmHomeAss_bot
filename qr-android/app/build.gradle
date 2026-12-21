@@ -1,0 +1,25 @@
+plugins { id "com.android.application" }
+android {
+    namespace "ua.nikolaysha.qr"
+    compileSdk 34
+    defaultConfig {
+        applicationId "ua.nikolaysha.qr"
+        minSdk 26
+        targetSdk 34
+        versionCode System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 1
+        versionName "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+    }
+    signingConfigs {
+        release {
+            storeFile file("qr.keystore")
+            storePassword "moyqr2024"
+            keyAlias "qr"
+            keyPassword "moyqr2024"
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+}
+dependencies {
+    // распознавание и построение QR (чистая Java, без Google Play)
+    implementation "com.google.zxing:core:3.5.3"
+}

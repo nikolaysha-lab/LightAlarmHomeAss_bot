@@ -12,13 +12,6 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
-        <receiver android:name=".QrWidget" android:exported="true" android:label="QR для работы">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/qr_info" />
-        </receiver>
-        <activity android:name=".QrActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:screenOrientation="portrait" android:excludeFromRecents="true" android:taskAffinity="" />
         <!-- настройки вида: из списка приложений («Свет дома») и по долгому нажатию на виджет -->
         <activity android:name=".SettingsActivity" android:exported="true" android:label="Свет дома" android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>

@@ -1,7 +1,7 @@
 name: Build widget APK
 on:
   push:
-    paths: ["widget-android/**", "widget-android.tgz.b64", ".github/workflows/build-widget.yml"]
+    paths: ["widget-android/**", ".github/workflows/build-widget.yml"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -10,18 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # разовая распаковка: исходники пришли одним файлом, раскладываем по папкам
-      - name: Unpack sources
-        run: |
-          if [ -f widget-android.tgz.b64 ]; then
-            base64 -d widget-android.tgz.b64 | tar xz
-            git rm -q widget-android.tgz.b64
-            git add widget-android
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Исходники виджета «Свет дома»"
-            git push
-          fi
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
