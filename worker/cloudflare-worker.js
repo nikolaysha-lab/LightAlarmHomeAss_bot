@@ -861,7 +861,7 @@ const DTEK_SITE = "https://www.dtek-oem.com.ua/ua/shutdowns";
 const DTEK_ADDR = { city: "м. Одеса", street: "вул. Бувалкіна Владислава", house: "61Б" };
 const ADDR_EVERY = 15 * 60; // пока света нет — раз в 15 мин
 function addrScript(a) {
-  return `(async()=>{const o=document.createElement("pre");o.id="__pw";try{
+  return `(async()=>{const o=document.createElement("pre");o.id="__pw";o.textContent='{"st":"run"}';document.documentElement.appendChild(o);try{
 const tok=(document.querySelector('meta[name="csrf-token"]')||{}).content||"";
 const upd=(window.DisconSchedule&&DisconSchedule.fact&&DisconSchedule.fact.update)||"";
 const b=new URLSearchParams();b.append("method","getHomeNum");
@@ -870,7 +870,7 @@ b.append("data[1][name]","street");b.append("data[1][value]",${JSON.stringify(a.
 b.append("data[2][name]","updateFact");b.append("data[2][value]",upd);
 const r=await fetch("/ua/ajax",{method:"POST",credentials:"same-origin",body:b,headers:{"X-CSRF-Token":tok,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/x-www-form-urlencoded; charset=UTF-8"}});
 o.textContent=JSON.stringify({s:r.status,tok:!!tok,t:(await r.text()).slice(0,30000)});
-}catch(e){o.textContent=JSON.stringify({e:String(e),title:document.title})}document.body.appendChild(o)})();`;
+}catch(e){o.textContent=JSON.stringify({e:String(e),title:document.title})}const d=document.createElement("i");d.id="__done";document.documentElement.appendChild(d)})();`;
 }
 const unHtml = t => t.replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 // → { ok, off: true/false, reason, start, end } или { ok:false, err, raw }
@@ -879,14 +879,15 @@ async function dtekAddr(env, a = DTEK_ADDR) {
   let html;
   try {
     const r = await env.BROWSER.quickAction("content", { url: DTEK_SITE, addScriptTag: [{ content: addrScript(a) }],
-      waitForSelector: { selector: "#__pw", timeout: 25000 }, gotoOptions: { waitUntil: "domcontentloaded", timeout: 30000 },
+      waitForSelector: { selector: "#__done", timeout: 25000 }, gotoOptions: { waitUntil: "networkidle2", timeout: 30000 },
       rejectResourceTypes: ["image", "font", "media"] });
     if (r instanceof Response) { if (!r.ok) return { ok: false, err: "браузер " + r.status, raw: (await r.text()).slice(0, 300) }; html = await r.text(); }
     else html = typeof r === "string" ? r : JSON.stringify(r);
   } catch (e) { return { ok: false, err: "браузер: " + e.message }; }
   const m = html.match(/<pre id="__pw">([\s\S]*?)<\/pre>/);
-  if (!m) return { ok: false, err: "ответ формы не появился", raw: (html.match(/<title>([^<]*)/) || [])[1] || html.slice(0, 200) };
+  if (!m) return { ok: false, err: "скрипт на странице не запустился (похоже, страница не даёт)", raw: (html.match(/<title>([^<]*)/) || [])[1] || html.slice(0, 200) };
   let o; try { o = JSON.parse(unHtml(m[1])); } catch (e) { return { ok: false, err: "не JSON", raw: m[1].slice(0, 300) }; }
+  if (o.st === "run") return { ok: false, err: "скрипт запустился, но браузер не дождался ответа ДТЭК" };
   if (o.e) return { ok: false, err: "страница: " + o.e, raw: o.title };
   let j; try { j = JSON.parse(o.t); } catch (e) { return { ok: false, err: `сайт ответил ${o.s}, не JSON (токен ${o.tok ? "есть" : "нет"})`, raw: String(o.t).slice(0, 300) }; }
   const data = j.data || {}, norm = x => String(x).toUpperCase().replace(/A/g, "А").replace(/\s+/g, "");
