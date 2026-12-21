@@ -46,6 +46,20 @@ public class SettingsActivity extends Activity {
         col.addView(text("Настройки виджета", 22, true));
         col.addView(text("Меняется сразу — можно выйти на рабочий стол и посмотреть", 14, false));
 
+        // плашка «Доступна новая версия · Установить» — видна, только когда есть что ставить
+        updBox = new LinearLayout(this);
+        updBox.setOrientation(LinearLayout.VERTICAL);
+        updBox.setPadding(px(14), px(12), px(14), px(12));
+        GradientDrawable ub = new GradientDrawable(); ub.setColor(0xFF1D3B56); ub.setCornerRadius(px(14));
+        updBox.setBackground(ub);
+        updText = text("", 15, true);
+        updBox.addView(updText);
+        updBtn = new Button(this); updBtn.setText("Установить"); updBtn.setAllCaps(false);
+        updBtn.setOnClickListener(x -> Update.install(this, this::showUpdate));
+        updBox.addView(updBtn, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(-1, -2); up.topMargin = px(14);
+        col.addView(updBox, up);
+
         col.addView(head("Подложка"));
         swatches = new LinearLayout(this);
         swatches.setOrientation(LinearLayout.HORIZONTAL);
@@ -151,8 +165,10 @@ public class SettingsActivity extends Activity {
         paint();
         showDiag();
         // открыли приложение — сразу оживляем виджет: ставим фоновое обновление, качаем данные и перерисовываем
-        new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(this::showDiag); }).start();
+        new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(() -> { showDiag(); showUpdate(); }); }).start();
         Push.ensure(this); // телефон сообщает боту, куда слать пуши
+        Update.p(this).edit().remove("state").putBoolean("busy", false).apply();
+        if (getIntent().getBooleanExtra("install", false) && Update.available(this) > 0) Update.install(this, this::showUpdate);
         // первый запуск на Android 13+: сразу спросить про уведомления
         if (Build.VERSION.SDK_INT >= 33 && !notifAllowed() && !Push.p(this).getBoolean("asked", false)) {
             Push.p(this).edit().putBoolean("asked", true).apply();
@@ -160,10 +176,36 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    TextView diag, pushInfo;
-    Button allow;
+    TextView diag, pushInfo, updText;
+    Button allow, updBtn;
+    LinearLayout updBox;
 
-    @Override protected void onResume() { super.onResume(); showPush(); }
+    @Override protected void onResume() {
+        super.onResume();
+        showPush();
+        showUpdate();
+        // вернулись из «разрешить установку» — продолжаем обновление сами
+        if (Update.p(this).getBoolean("resume", false) && getPackageManager().canRequestPackageInstalls()) {
+            Update.p(this).edit().putBoolean("resume", false).apply();
+            Update.install(this, this::showUpdate);
+        }
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i.getBooleanExtra("install", false) && Update.available(this) > 0) Update.install(this, this::showUpdate);
+    }
+
+    void showUpdate() {
+        if (updBox == null) return;
+        long a = Update.available(this);
+        SharedPreferences s = Update.p(this);
+        updBox.setVisibility(a > 0 ? View.VISIBLE : View.GONE);
+        if (a == 0) return;
+        String st = s.getString("state", "");
+        updText.setText("📲 Доступна новая версия 1." + a + "  (у тебя 1." + Update.current(this) + ")" + (st.isEmpty() ? "" : "\n" + st));
+        updBtn.setEnabled(!s.getBoolean("busy", false));
+    }
     @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { showPush(); }
 
     boolean notifAllowed() {

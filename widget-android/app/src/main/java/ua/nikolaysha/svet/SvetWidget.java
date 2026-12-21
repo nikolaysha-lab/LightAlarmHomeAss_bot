@@ -114,6 +114,7 @@ public class SvetWidget extends AppWidgetProvider {
             JSONObject j = new JSONObject(s);
             if (!j.has("rows")) return false;
             c.getSharedPreferences("svet", 0).edit().putString("data", s).putLong("got", System.currentTimeMillis()).apply();
+            Update.seen(c, j.optLong("apk", 0)); // вышла новая версия — предложить обновиться
             return true;
         } finally { h.disconnect(); }
     }
