@@ -26,3 +26,5 @@ jobs:
           tag_name: qr-v${{ github.run_number }}
           name: "«Мой QR» v${{ github.run_number }}"
           files: moy-qr.apk
+          # не «последний релиз»: ссылка .../latest/download/svet-doma.apk у семьи должна вести на «Свет дома»
+          make_latest: false
