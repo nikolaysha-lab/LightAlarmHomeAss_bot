@@ -15,9 +15,10 @@ jobs:
         run: |
           if [ -z "$CF_TOKEN" ]; then echo "Секрет CLOUDFLARE_API_TOKEN ещё не добавлен — пропускаю"; exit 0; fi
           cp worker/cloudflare-worker.js /tmp/w.mjs && node --check /tmp/w.mjs  # проверка синтаксиса перед выкладкой
-          curl -fsS -X PUT \
+          curl -sS -X PUT \
             "https://api.cloudflare.com/client/v4/accounts/bf1017fd95ffc4449d93a8c990fc3a01/workers/scripts/power-watch/content" \
             -H "Authorization: Bearer $CF_TOKEN" \
             -F 'metadata={"main_module":"worker.js"};type=application/json' \
-            -F 'worker.js=@worker/cloudflare-worker.js;type=application/javascript+module' > /tmp/r.json
+            -F 'worker.js=@worker/cloudflare-worker.js;filename=worker.js;type=application/javascript+module' > /tmp/r.json || true
+          cat /tmp/r.json | head -c 600; echo
           grep -q '"success": *true' /tmp/r.json && echo "Бот выложен"
