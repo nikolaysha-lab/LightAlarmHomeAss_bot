@@ -672,6 +672,8 @@ async function progLine(env, b, gridOn) {
   const now = nowSec(), today = kyivDay(), p = kyivTime().split(":"), nm = Number(p[0]) * 60 + Number(p[1]);
   const r = d.days[today] || [];
   if (gridOn === false) {
+    const ad = await env.STATE.get("addr", "json"), st = await getState(env);
+    if (ad && ad.res && ad.res.off && st && ad.at >= (st.since || 0)) return addrLine(ad.res);
     if (d.emergency) return row("⚠️", "", "ДТЭК: экстренные отключения — график сейчас может не действовать");
     const cur = r.find(([a, e]) => a <= nm && nm < e);
     if (!cur) return row("📅", "", "отключение вне графика ДТЭК");
@@ -852,6 +854,71 @@ async function dtekCheck(env) {
     await tgSendAll(env, text, NIGHT_SILENT, undefined, "dtek");
   }
 }
+// ---------- авария по адресу дома: та же проверка, что форма на сайте ДТЭК ----------
+// Сайт защищён от ботов, поэтому открываем его браузером Cloudflare и уже изнутри страницы
+// делаем запрос формы «Перевірити адресу». Браузер — по минутам, поэтому только пока света нет.
+const DTEK_SITE = "https://www.dtek-oem.com.ua/ua/shutdowns";
+const DTEK_ADDR = { city: "м. Одеса", street: "вул. Бувалкіна Владислава", house: "61Б" };
+const ADDR_EVERY = 15 * 60; // пока света нет — раз в 15 мин
+function addrScript(a) {
+  return `(async()=>{const o=document.createElement("pre");o.id="__pw";try{
+const tok=(document.querySelector('meta[name="csrf-token"]')||{}).content||"";
+const upd=(window.DisconSchedule&&DisconSchedule.fact&&DisconSchedule.fact.update)||"";
+const b=new URLSearchParams();b.append("method","getHomeNum");
+b.append("data[0][name]","city");b.append("data[0][value]",${JSON.stringify(a.city)});
+b.append("data[1][name]","street");b.append("data[1][value]",${JSON.stringify(a.street)});
+b.append("data[2][name]","updateFact");b.append("data[2][value]",upd);
+const r=await fetch("/ua/ajax",{method:"POST",credentials:"same-origin",body:b,headers:{"X-CSRF-Token":tok,"X-Requested-With":"XMLHttpRequest","Content-Type":"application/x-www-form-urlencoded; charset=UTF-8"}});
+o.textContent=JSON.stringify({s:r.status,tok:!!tok,t:(await r.text()).slice(0,30000)});
+}catch(e){o.textContent=JSON.stringify({e:String(e),title:document.title})}document.body.appendChild(o)})();`;
+}
+const unHtml = t => t.replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+// → { ok, off: true/false, reason, start, end } или { ok:false, err, raw }
+async function dtekAddr(env, a = DTEK_ADDR) {
+  if (!env.BROWSER || !env.BROWSER.quickAction) return { ok: false, err: "нет браузера Cloudflare (привязка BROWSER)" };
+  let html;
+  try {
+    const r = await env.BROWSER.quickAction("content", { url: DTEK_SITE, addScriptTag: [{ content: addrScript(a) }],
+      waitForSelector: { selector: "#__pw", timeout: 25000 }, gotoOptions: { waitUntil: "domcontentloaded", timeout: 30000 },
+      rejectResourceTypes: ["image", "font", "media"] });
+    if (r instanceof Response) { if (!r.ok) return { ok: false, err: "браузер " + r.status, raw: (await r.text()).slice(0, 300) }; html = await r.text(); }
+    else html = typeof r === "string" ? r : JSON.stringify(r);
+  } catch (e) { return { ok: false, err: "браузер: " + e.message }; }
+  const m = html.match(/<pre id="__pw">([\s\S]*?)<\/pre>/);
+  if (!m) return { ok: false, err: "ответ формы не появился", raw: (html.match(/<title>([^<]*)/) || [])[1] || html.slice(0, 200) };
+  let o; try { o = JSON.parse(unHtml(m[1])); } catch (e) { return { ok: false, err: "не JSON", raw: m[1].slice(0, 300) }; }
+  if (o.e) return { ok: false, err: "страница: " + o.e, raw: o.title };
+  let j; try { j = JSON.parse(o.t); } catch (e) { return { ok: false, err: `сайт ответил ${o.s}, не JSON (токен ${o.tok ? "есть" : "нет"})`, raw: String(o.t).slice(0, 300) }; }
+  const data = j.data || {}, norm = x => String(x).toUpperCase().replace(/A/g, "А").replace(/\s+/g, "");
+  const key = Object.keys(data).find(k => norm(k) === norm(a.house));
+  if (!key) return { ok: false, err: `дом ${a.house} не найден в ответе (${Object.keys(data).length} домов)`, raw: Object.keys(data).slice(0, 30).join(", ") };
+  const h = data[key] || {};
+  const reason = String(h.sub_type || "").trim(), start = String(h.start_date || "").trim(), end = String(h.end_date || "").trim();
+  return { ok: true, off: !!(reason || start || end), reason, start, end, type: h.type ?? null };
+}
+function addrLine(x) { // строка для сообщений: причина и когда обещают свет
+  if (!x || !x.ok || !x.off) return null;
+  return row("🛠", "", `ДТЭК: ${esc(x.reason || "отключение")}` + (x.end ? ` · обещают до ${esc(x.end)}` : ""));
+}
+// пока света нет: проверяем адрес; если ДТЭК подтвердил отключение или сменил время — сообщаем
+async function addrCheck(env) {
+  const st = (await getState(env)) || {};
+  const prev = (await env.STATE.get("addr", "json")) || {};
+  if (st.grid_on !== false) { if (prev.res && prev.res.off) await env.STATE.put("addr", JSON.stringify({ at: nowSec(), res: null })); return; }
+  const outStart = st.since || 0;
+  if (prev.at && prev.at >= outStart && nowSec() - prev.at < ADDR_EVERY) return;
+  const res = await dtekAddr(env);
+  const old = prev.at >= outStart ? prev.res : null;
+  await env.STATE.put("addr", JSON.stringify({ at: nowSec(), res: res.ok ? res : (old || null), err: res.ok ? null : res.err }));
+  if (!res.ok) { console.log("addr: " + res.err + " · " + (res.raw || "")); return; }
+  if (!res.off) return;
+  if (old && old.off && old.reason === res.reason && old.end === res.end) return; // ничего нового
+  const head = old && old.off ? "🛠 <b>ДТЭК изменил время восстановления</b>" : "🛠 <b>ДТЭК: отключение по нашему адресу</b>";
+  const text = msg([head], quote([row("⚠️", "", "Причина: " + esc(res.reason || "не указана")), res.start ? row("🕒", "", "с " + esc(res.start)) : null, res.end ? row("✅", "", "обещают свет до " + esc(res.end)) : null].filter(Boolean)));
+  await tgSendAll(env, text, undefined, undefined, "light");
+  await pushSend(env, "off", old && old.off ? "🛠 ДТЭК: новое время восстановления" : "🛠 ДТЭК: " + (res.reason || "отключение по адресу"),
+    plainLines(text).slice(1).join("\n"));
+}
 // ---------- карточка графика ДТЭК картинкой (встроенный браузер Cloudflare, ~3 сек на снимок) ----------
 const slotsOf = r => { const s = new Array(48).fill(0); (r || []).forEach(([a, b]) => { for (let m = a; m < b; m += 30) s[m / 30] = 1; }); return s; };
 function dtekCardHtml(day, ranges, old, group, head) {
@@ -993,6 +1060,13 @@ async function handleTelegram(request, env) {
       reply = msg(["📅 <b>График ДТЭК</b> · группа " + esc(d.group || DTEK_GROUP)], dtekDayText(day, d.days[day]), "<i>картинка не получилась — показываю текстом</i>");
     }
   }
+  else if (text === "/adres") { // проверить отключение по адресу дома на сайте ДТЭК прямо сейчас
+    const x = await dtekAddr(env);
+    reply = x.ok ? msg(["🏠 <b>ДТЭК по адресу</b> · " + esc(DTEK_ADDR.street + ", " + DTEK_ADDR.house)],
+        x.off ? quote([row("⚠️", "", "Причина: " + esc(x.reason || "не указана")), x.start ? row("🕒", "", "с " + esc(x.start)) : null, x.end ? row("✅", "", "обещают до " + esc(x.end)) : null].filter(Boolean))
+              : "✅ ДТЭК: отключений по адресу нет")
+      : msg(["⚠️ <b>Проверка адреса не удалась</b>"], quote([esc(x.err), x.raw ? "<code>" + esc(String(x.raw).slice(0, 300)) + "</code>" : null].filter(Boolean)));
+  }
   else if (text === "/bmskey") reply = msg(["🔑 <b>Ключ платы</b> (секрет BMS_KEY на GitHub)"], `<code>${await bmsKey(env)}</code>`);
   else { reply = "Кнопки внизу: <b>Состояние</b> и <b>График ДТЭК</b>. Подробнее — 📱 <b>Открыть</b> слева от поля ввода."; kb = BOT_KB; }
   await tg(env, "sendMessage", { chat_id: chat, text: reply, parse_mode: "HTML", reply_markup: kb });
@@ -1128,6 +1202,7 @@ export default {
     ctx.waitUntil((async () => {
       try { await ensureWebhook(env); } catch (e) { console.log("webhook: " + e.message); }
       try { await deferSends(env, check); } catch (e) { console.log("Ошибка: " + e.message); }
+      try { await addrCheck(env); } catch (e) { console.log("addr: " + e.message); }
       try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 0) try { await deferSends(env, dtekCheck); } catch (e) { console.log("dtek: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 5) try { await deferSends(env, appRelease); } catch (e) { console.log("apk: " + e.message); }
