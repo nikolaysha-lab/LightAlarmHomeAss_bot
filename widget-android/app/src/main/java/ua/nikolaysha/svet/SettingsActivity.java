@@ -1,7 +1,11 @@
 package ua.nikolaysha.svet;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.appwidget.AppWidgetManager;
+import android.os.Build;
+import android.provider.Settings;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -116,6 +120,30 @@ public class SettingsActivity extends Activity {
         now.setOnClickListener(x -> { diag.setText("обновляю…"); new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(this::showDiag); }).start(); });
         col.addView(now, new LinearLayout.LayoutParams(-1, -2));
 
+        // уведомления: разрешение, звук по типам, проверка; Telegram выключается в боте
+        col.addView(head("Уведомления"));
+        pushInfo = text("", 13, false);
+        col.addView(pushInfo);
+        allow = new Button(this); allow.setText("Разрешить уведомления");
+        allow.setOnClickListener(x -> {
+            if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7);
+            else openAppNotifSettings();
+        });
+        col.addView(allow, new LinearLayout.LayoutParams(-1, -2));
+        col.addView(text("Звук и вибрация — отдельно для каждого типа:", 13, false));
+        Push.channels(this);
+        for (String[] ch : Push.CHANNELS) {
+            Button cb = new Button(this); cb.setText(ch[1] + " — звук"); cb.setAllCaps(false);
+            cb.setOnClickListener(x -> startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID, ch[0])));
+            col.addView(cb, new LinearLayout.LayoutParams(-1, -2));
+        }
+        Button test = new Button(this); test.setText("Проверить: показать пример"); test.setAllCaps(false);
+        test.setOnClickListener(x -> Push.show(this, "off", "🔴 Свет пропал · пример",
+                "🔋 85% · ⏱ хватит ~16 ч\n📅 по графику включение в 18:00\nЭто проверка — так будет выглядеть настоящее уведомление."));
+        col.addView(test, new LinearLayout.LayoutParams(-1, -2));
+        col.addView(text("Чтобы о свете и графике не приходило дважды: в боте «Открыть» → «Оповещения» выключи «Свет пропал / появился» и «График ДТЭК». Бот останется запасным каналом.", 13, false));
+
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF0F2233);
         sv.addView(col);
@@ -124,9 +152,45 @@ public class SettingsActivity extends Activity {
         showDiag();
         // открыли приложение — сразу оживляем виджет: ставим фоновое обновление, качаем данные и перерисовываем
         new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(this::showDiag); }).start();
+        Push.ensure(this); // телефон сообщает боту, куда слать пуши
+        // первый запуск на Android 13+: сразу спросить про уведомления
+        if (Build.VERSION.SDK_INT >= 33 && !notifAllowed() && !Push.p(this).getBoolean("asked", false)) {
+            Push.p(this).edit().putBoolean("asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7);
+        }
     }
 
-    TextView diag;
+    TextView diag, pushInfo;
+    Button allow;
+
+    @Override protected void onResume() { super.onResume(); showPush(); }
+    @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { showPush(); }
+
+    boolean notifAllowed() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        return nm != null && nm.areNotificationsEnabled();
+    }
+
+    void openAppNotifSettings() {
+        startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+    }
+
+    void showPush() {
+        if (pushInfo == null) return;
+        SharedPreferences s = Push.p(this);
+        boolean ok = notifAllowed();
+        long reg = s.getLong("reg", 0), last = s.getLong("last", 0);
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("d MMM HH:mm", new java.util.Locale("ru"));
+        String err = s.getString("err", "");
+        pushInfo.setText("Уведомления: " + (ok ? "разрешены" : "выключены — нажми кнопку ниже")
+                + "\nТелефон в боте: " + (reg == 0 ? "ещё не зарегистрирован" : "да, с " + f.format(new java.util.Date(reg)))
+                + "\nПоследний пуш: " + (last == 0 ? "ещё не было" : f.format(new java.util.Date(last)))
+                + (err.isEmpty() ? "" : "\nОшибка: " + err));
+        allow.setVisibility(ok ? View.GONE : View.VISIBLE);
+        if (!ok && Build.VERSION.SDK_INT >= 33 && Push.p(this).getBoolean("asked", false)
+                && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+            allow.setOnClickListener(x -> openAppNotifSettings()); // система больше не спрашивает — только через настройки
+    }
 
     void showDiag() {
         SharedPreferences d = getSharedPreferences("svet", 0);

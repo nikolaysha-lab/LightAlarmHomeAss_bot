@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 14: без него фоновую задачу «только при наличии сети» поставить нельзя (сбой) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 13+: спросим разрешение показывать уведомления -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:label="Свет дома" android:icon="@drawable/ic_app" android:allowBackup="true">
         <receiver android:name=".SvetWidget" android:exported="true">
             <intent-filter>
@@ -22,6 +24,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- пуши от бота: мгновенный виджет и уведомления в шторку -->
+        <service android:name=".PushService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
         <service android:name=".UpdateJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
     </application>
 </manifest>

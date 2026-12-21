@@ -1,4 +1,7 @@
-plugins { id "com.android.application" }
+plugins {
+    id "com.android.application"
+    id "com.google.gms.google-services" // читает google-services.json (проект svet-doma-838f3)
+}
 android {
     namespace "ua.nikolaysha.svet"
     compileSdk 34
@@ -16,4 +19,8 @@ android {
     buildTypes { release { minifyEnabled false; signingConfig signingConfigs.main } }
     lint { checkReleaseBuilds false; abortOnError false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    // пуши: мгновенное обновление виджета и уведомления в шторку
+    implementation "com.google.firebase:firebase-messaging:24.0.0"
 }
