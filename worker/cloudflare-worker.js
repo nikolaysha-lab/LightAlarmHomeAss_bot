@@ -672,6 +672,7 @@ async function progLine(env, b, gridOn) {
   const now = nowSec(), today = kyivDay(), p = kyivTime().split(":"), nm = Number(p[0]) * 60 + Number(p[1]);
   const r = d.days[today] || [];
   if (gridOn === false) {
+    if (d.emergency) return row("⚠️", "", "ДТЭК: экстренные отключения — график сейчас может не действовать");
     const cur = r.find(([a, e]) => a <= nm && nm < e);
     if (!cur) return row("📅", "", "отключение вне графика ДТЭК");
     let tail = "";
@@ -799,7 +800,8 @@ async function dtekFetch(group = DTEK_GROUP) {
     if (g) days[kyivDay(Number(ts) * 1000 + 3 * 3600e3)] = dtekRanges(dtekSlots(g)); // +3 ч — на случай перехода времени
   }
   const groups = [...all].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  return { days, groups, upd: (j.fact && j.fact.update) || j.lastUpdated || null };
+  const att = j.attention && typeof j.attention === "object" ? j.attention.text : j.attention;
+  return { days, groups, upd: (j.fact && j.fact.update) || j.lastUpdated || null, att: att ? String(att).trim() : null };
 }
 function dayTitle(day) { return new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", weekday: "long", day: "numeric", month: "long" }).format(new Date(day + "T12:00:00Z")); }
 function dtekDayText(day, ranges) {
@@ -811,7 +813,7 @@ function dtekDayText(day, ranges) {
 async function dtekCheck(env) {
   const prev = (await env.STATE.get("dtek", "json")) || { days: {} };
   const G = prev.group || DTEK_GROUP;
-  const { days, groups, upd } = await dtekFetch(G);
+  const { days, groups, upd, att } = await dtekFetch(G);
   const today = kyivDay();
   const changed = [], added = [];
   for (const [day, r] of Object.entries(days)) {
@@ -822,9 +824,16 @@ async function dtekCheck(env) {
   const yday = kyivDay((nowSec() - 86400) * 1000);
   const keep = Object.fromEntries(Object.entries({ ...prev.days, ...days }).filter(([d]) => d >= yday)); // вчера — для приложения
   const lost = groups.length > 0 && !groups.includes(G); // ДТЭК перекроил группы, нашей больше нет
-  const same = JSON.stringify(keep) === JSON.stringify(prev.days) && JSON.stringify(groups) === JSON.stringify(prev.groups || []) && !!lost === !!prev.lost;
+  const same = JSON.stringify(keep) === JSON.stringify(prev.days) && JSON.stringify(groups) === JSON.stringify(prev.groups || []) && !!lost === !!prev.lost && att === prev.att;
   if (same) return;
-  await env.STATE.put("dtek", JSON.stringify({ group: G, groups, lost, days: keep, upd, at: nowSec() }));
+  // экстренные/аварийные отключения: ДТЭК пишет об этом в окне на сайте, а таблица графика может остаться прежней
+  const emergency = !!att && /екстрен|аварійн|графік[иі]?\s+(погодинних\s+відключень\s+)?не\s+ді|ГАВ/i.test(att);
+  await env.STATE.put("dtek", JSON.stringify({ group: G, groups, lost, days: keep, upd, att, emergency, at: nowSec() }));
+  if (prev.at && "att" in prev && att && att !== prev.att) { // окно поменялось (при первом запуске после обновления — просто запоминаем)
+    const t = msg([emergency ? "⚠️ <b>ДТЭК: экстренные отключения</b>" : "ℹ️ <b>Сообщение ДТЭК</b>"], quote([esc(att)]), emergency ? "<i>Пока так — график ДТЭК может не действовать</i>" : null);
+    await tgSendAll(env, t, emergency ? undefined : NIGHT_SILENT, undefined, "dtek");
+    await pushSend(env, "schedule", emergency ? "⚠️ ДТЭК: экстренные отключения" : "ℹ️ Сообщение ДТЭК", att);
+  }
   if (lost && !prev.lost && prev.at) await tgSendAll(env, msg([`⚠️ <b>Группы ${G} больше нет в графике ДТЭК</b>`], quote(["Похоже, ДТЭК поменял группы", "Выбери свою новую группу: кнопка «📅 График ДТЭК»"])));
   if (!prev.at) return; // первый запуск — без сообщений
   for (const day of [...changed, ...added].sort()) {
