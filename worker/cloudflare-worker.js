@@ -872,10 +872,46 @@ const r=await fetch("/ua/ajax",{method:"POST",credentials:"same-origin",body:b,h
 o.textContent=JSON.stringify({s:r.status,tok:!!tok,t:(await r.text()).slice(0,30000)});
 }catch(e){o.textContent=JSON.stringify({e:String(e),title:document.title})}const d=document.createElement("i");d.id="__done";document.documentElement.appendChild(d)})();`;
 }
+// то же, что делает форма на сайте: запрос по улице, в ответе — все дома улицы
+const ADDR_IN_PAGE = `async (a) => {
+  const tok = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+  const upd = (window.DisconSchedule && DisconSchedule.fact && DisconSchedule.fact.update) || "";
+  const b = new URLSearchParams(); b.append("method", "getHomeNum");
+  b.append("data[0][name]", "city"); b.append("data[0][value]", a.city);
+  b.append("data[1][name]", "street"); b.append("data[1][value]", a.street);
+  b.append("data[2][name]", "updateFact"); b.append("data[2][value]", upd);
+  const r = await fetch("/ua/ajax", { method: "POST", credentials: "same-origin", body: b, headers: { "X-CSRF-Token": tok, "X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
+  return { s: r.status, tok: !!tok, t: (await r.text()).slice(0, 30000) };
+}`;
+// основной способ: свой скрипт в браузере (Puppeteer) — страница не может его запретить
+async function addrViaScript(env, a) {
+  const code = `async ({ page }) => {
+    await page.setBypassCSP(true);
+    await page.setRequestInterception(true);
+    page.on("request", r => ["image", "font", "media", "stylesheet"].includes(r.resourceType()) ? r.abort() : r.continue());
+    await page.goto(${JSON.stringify(DTEK_SITE)}, { waitUntil: "domcontentloaded", timeout: 40000 });
+    try { return await page.evaluate(${ADDR_IN_PAGE}, ${JSON.stringify(a)}); }
+    catch (e) { return { e: String(e && e.message || e), title: await page.title().catch(() => "") }; }
+  }`;
+  const r = await env.BROWSER.script(code, { library: "puppeteer", timeout: 60000, keepAlive: 10000 });
+  const sid = r.headers.get("cf-browser-session-id");
+  try {
+    const t = await r.text();
+    if (!r.ok) return { fail: `браузер ${r.status}`, raw: t.slice(0, 300) };
+    let j; try { j = JSON.parse(t); } catch (e) { return { fail: "ответ браузера не JSON", raw: t.slice(0, 300) }; }
+    return j.result || { fail: "пустой ответ браузера", raw: t.slice(0, 300) };
+  } finally { if (sid) try { await env.BROWSER.closeSession(sid); } catch (e) {} } // браузер оплачивается, пока открыт
+}
 const unHtml = t => t.replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 // → { ok, off: true/false, reason, start, end } или { ok:false, err, raw }
 async function dtekAddr(env, a = DTEK_ADDR) {
   if (!env.BROWSER || !env.BROWSER.quickAction) return { ok: false, err: "нет браузера Cloudflare (привязка BROWSER)" };
+  let o = null;
+  if (env.BROWSER.script) {
+    try { o = await addrViaScript(env, a); } catch (e) { o = { fail: "браузер: " + e.message }; }
+    if (o && o.fail) return { ok: false, err: o.fail, raw: o.raw };
+  }
+  if (!o) { // запасной способ (если у привязки нет script): тег скрипта на странице
   let html;
   try {
     const r = await env.BROWSER.quickAction("content", { url: DTEK_SITE, addScriptTag: [{ content: addrScript(a) }],
@@ -886,7 +922,8 @@ async function dtekAddr(env, a = DTEK_ADDR) {
   } catch (e) { return { ok: false, err: "браузер: " + e.message }; }
   const m = html.match(/<pre id="__pw">([\s\S]*?)<\/pre>/);
   if (!m) return { ok: false, err: "скрипт на странице не запустился (похоже, страница не даёт)", raw: (html.match(/<title>([^<]*)/) || [])[1] || html.slice(0, 200) };
-  let o; try { o = JSON.parse(unHtml(m[1])); } catch (e) { return { ok: false, err: "не JSON", raw: m[1].slice(0, 300) }; }
+  try { o = JSON.parse(unHtml(m[1])); } catch (e) { return { ok: false, err: "не JSON", raw: m[1].slice(0, 300) }; }
+  }
   if (o.st === "run") return { ok: false, err: "скрипт запустился, но браузер не дождался ответа ДТЭК" };
   if (o.e) return { ok: false, err: "страница: " + o.e, raw: o.title };
   let j; try { j = JSON.parse(o.t); } catch (e) { return { ok: false, err: `сайт ответил ${o.s}, не JSON (токен ${o.tok ? "есть" : "нет"})`, raw: String(o.t).slice(0, 300) }; }
