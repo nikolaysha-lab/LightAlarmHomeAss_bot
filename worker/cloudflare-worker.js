@@ -513,6 +513,36 @@ async function deferSends(env, fn) {
   for (const a of e.__q) typeof a === "function" ? await a(env) : await tgSendAll(env, ...a);
   return res;
 }
+// ---------- ВРЕМЕННО: показ трёх пушей на реальных данных (21.12, до 09:50 по Киеву), потом удалить ----------
+const PUSH_DEMO_UNTIL = 1797839400;
+async function pushDemo(env) {
+  if (nowSec() > PUSH_DEMO_UNTIL || !env.FCM_SERVICE_ACCOUNT) return;
+  const reg = (await env.STATE.get("fcm", "json")) || { tokens: {} };
+  if (!Object.keys(reg.tokens).length) return; // ждём, пока телефон зарегистрируется
+  const d = (await env.STATE.get("push_demo", "json")) || { step: 0, at: 0 };
+  if (d.step >= 3 || nowSec() - d.at < 115) return; // пауза ~2 мин между сообщениями
+  const b = await getBms(env), t = kyivTime(), P = "Проверка · ";
+  const bb = b && b.soc != null ? { ...b, fresh: true } : null;
+  let pl = null;
+  if (d.step === 0) {
+    try { pl = await progLine(env, bb, false); } catch (e) {}
+    const text = gridMsg(false, t, fmtDuration(3 * 3600 + 1200), bb, null, null, pl);
+    await pushSend(env, "off", P + "🔴 Свет пропал · " + t, plainLines(text).slice(1).join("\n"));
+  } else if (d.step === 1) {
+    try { pl = await progLine(env, bb, true); } catch (e) {}
+    const soc = bb ? bb.soc : 70, last = { soc0: Math.min(100, soc + 12), soc1: soc, wh: 1450 };
+    const text = gridMsg(true, t, fmtDuration(2 * 3600 + 900), bb, 228, last, pl);
+    await pushSend(env, "on", P + "🟢 Свет дали · " + t, plainLines(text).slice(1).join("\n"));
+  } else {
+    try { pl = await progLine(env, bb, false); } catch (e) {}
+    const text = msg(["🪫 <b>Батарея садится</b> — пора экономить"],
+      [lightHead(false, fmtDuration(5 * 3600)), bb ? battHead(bb) : null, bb ? timeCell(bb) : null].filter(Boolean).join("\n"),
+      quote([bb ? battFlowRow(bb) : null, pl].filter(Boolean)));
+    const sl = plainLines(text);
+    await pushSend(env, "battery", P + "🟠 Батарея садится — пора экономить", sl.slice(1).join("\n"));
+  }
+  await env.STATE.put("push_demo", JSON.stringify({ step: d.step + 1, at: nowSec() }), { expirationTtl: 86400 });
+}
 // ---------- пуши в приложение «Свет дома» (Firebase Cloud Messaging) ----------
 // Шлём data-сообщения: приложение само показывает уведомление в своём канале (звук настраивается по типу)
 // и сразу обновляет виджет. Типы: off, on, battery, schedule, refresh (тихо, только виджет).
@@ -1115,6 +1145,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       try { await ensureWebhook(env); } catch (e) { console.log("webhook: " + e.message); }
+      try { await pushDemo(env); } catch (e) { console.log("push demo: " + e.message); } // ВРЕМЕННО
       try { await deferSends(env, check); } catch (e) { console.log("Ошибка: " + e.message); }
       try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 0) try { await deferSends(env, dtekCheck); } catch (e) { console.log("dtek: " + e.message); }
