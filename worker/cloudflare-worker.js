@@ -674,7 +674,7 @@ async function progLine(env, b, gridOn) {
   if (gridOn === false) {
     const ad = await env.STATE.get("addr", "json"), st = await getState(env);
     if (ad && ad.res && ad.res.off && st && ad.at >= (st.since || 0)) return addrLine(ad.res);
-    if (d.emergency) return row("⚠️", "", "ДТЭК: экстренные отключения — график сейчас может не действовать");
+    if (d.emergency) { const u = attUntil(d.att); return row("⚠️", "", "ДТЭК: экстренные отключения" + (u ? ` до ${u}` : "") + " — график сейчас может не действовать"); }
     const cur = r.find(([a, e]) => a <= nm && nm < e);
     if (!cur) return row("📅", "", "отключение вне графика ДТЭК");
     let tail = "";
@@ -838,9 +838,10 @@ async function dtekCheck(env) {
   // Обычные сообщения ДТЭК («технічні роботи» и т.п.) только запоминаем — они то пропадают, то появляются снова.
   if (prev.at && "att" in prev) {
     if (emergency && (!prev.emergency || att !== prev.att)) {
-      const t = msg(["⚠️ <b>ДТЭК: экстренные отключения</b>"], quote([esc(att)]), "<i>Пока так — график ДТЭК может не действовать</i>");
+      const until = attUntil(att);
+      const t = msg(["⚠️ <b>ДТЭК: экстренные отключения</b>" + (until ? ` · до ${until}` : "")], quote([esc(att)]), "<i>Пока так — график ДТЭК может не действовать</i>");
       await tgSendAll(env, t, undefined, undefined, "dtek");
-      await pushSend(env, "schedule", "⚠️ ДТЭК: экстренные отключения", att);
+      await pushSend(env, "schedule", "⚠️ ДТЭК: экстренные отключения" + (until ? ` · до ${until}` : ""), att);
     } else if (!emergency && prev.emergency) {
       const t = msg(["✅ <b>ДТЭК: экстренные отключения отменены</b>"], "Снова действует обычный график");
       await tgSendAll(env, t, NIGHT_SILENT, undefined, "dtek");
@@ -864,6 +865,14 @@ async function dtekCheck(env) {
     if (png && await tgPhotoAll(base, png, text.length <= 1000 ? text : msg([head], was), NIGHT_SILENT, "dtek")) continue;
     await tgSendAll(env, text, NIGHT_SILENT, undefined, "dtek");
   }
+}
+// «до 18:00», «до 01:30 22.12», «орієнтовно до 21 години» → время, до которого ДТЭК обещает свет
+function attUntil(t) {
+  if (!t) return null;
+  const m = String(t).match(/до\s+(\d{1,2})[:.](\d{2})(?!\.\d)(?:\s+(\d{1,2}\.\d{1,2}(?:\.\d{2,4})?))?/i)
+    || String(t).match(/до\s+(\d{1,2})\s*(?:год|годин)/i);
+  if (!m) return null;
+  return `${m[1].padStart(2, "0")}:${m[2] && /^\d{2}$/.test(m[2]) ? m[2] : "00"}` + (m[3] ? " " + m[3] : "");
 }
 // ---------- авария по адресу дома: та же проверка, что форма на сайте ДТЭК ----------
 // Сайт защищён от ботов, поэтому открываем его браузером Cloudflare и уже изнутри страницы
