@@ -9,8 +9,10 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/qr_info" />
         </receiver>
 
+        <!-- QR с виджета открывается отдельной задачей: «назад» — сразу на рабочий стол, не в настройки -->
         <activity android:name=".QrActivity" android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:screenOrientation="portrait" android:excludeFromRecents="true" android:taskAffinity="" />
 
         <activity android:name=".PickerActivity" android:exported="true"
             android:theme="@android:style/Theme.DeviceDefault">
