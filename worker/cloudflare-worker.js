@@ -932,7 +932,8 @@ async function dtekAddr(env, a = DTEK_ADDR) {
   if (!key) return { ok: false, err: `дом ${a.house} не найден в ответе (${Object.keys(data).length} домов)`, raw: Object.keys(data).slice(0, 30).join(", ") };
   const h = data[key] || {};
   const reason = String(h.sub_type || "").trim(), start = String(h.start_date || "").trim(), end = String(h.end_date || "").trim();
-  return { ok: true, off: !!(reason || start || end), reason, start, end, type: h.type ?? null };
+  return { ok: true, off: !!(reason || start || end), reason, start, end, type: h.type ?? null, house: key, rec: h,
+    top: Object.keys(j).filter(k => k !== "data").join(", ") };
 }
 function addrLine(x) { // строка для сообщений: причина и когда обещают свет
   if (!x || !x.ok || !x.off) return null;
@@ -1112,7 +1113,9 @@ async function handleTelegram(request, env) {
     const x = await dtekAddr(env);
     reply = x.ok ? msg(["🏠 <b>ДТЭК по адресу</b> · " + esc(DTEK_ADDR.street + ", " + DTEK_ADDR.house)],
         x.off ? quote([row("⚠️", "", "Причина: " + esc(x.reason || "не указана")), x.start ? row("🕒", "", "с " + esc(x.start)) : null, x.end ? row("✅", "", "обещают до " + esc(x.end)) : null].filter(Boolean))
-              : "✅ ДТЭК: отключений по адресу нет")
+              : "✅ ДТЭК: отключений по адресу нет",
+        // сырая запись ДТЭК по дому — чтобы сверить поля с тем, что видно на сайте
+        "<i>ДТЭК ответил (дом " + esc(x.house) + "):</i>\n<code>" + esc(JSON.stringify(x.rec).slice(0, 700)) + "</code>" + (x.top ? "\n<i>прочее в ответе: " + esc(x.top) + "</i>" : ""))
       : msg(["⚠️ <b>Проверка адреса не удалась</b>"], quote([esc(x.err), x.raw ? "<code>" + esc(String(x.raw).slice(0, 300)) + "</code>" : null].filter(Boolean)));
   }
   else if (text === "/bmskey") reply = msg(["🔑 <b>Ключ платы</b> (секрет BMS_KEY на GitHub)"], `<code>${await bmsKey(env)}</code>`);
