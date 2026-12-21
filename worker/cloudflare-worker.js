@@ -815,7 +815,10 @@ function dtekDayText(day, ranges) {
 async function dtekCheck(env) {
   const prev = (await env.STATE.get("dtek", "json")) || { days: {} };
   const G = prev.group || DTEK_GROUP;
-  const { days, groups, upd, att } = await dtekFetch(G);
+  const f = await dtekFetch(G), { days, groups, upd } = f;
+  // окно ДТЭК то пропадает, то появляется: пропавшее окно — «нет новостей», держим прошлый текст до 6 часов
+  const attGone = f.att ? 0 : prev.attGone || nowSec(); // с какого момента окна нет
+  const att = f.att || (nowSec() - attGone > 6 * 3600 ? null : prev.att || null);
   const today = kyivDay();
   const changed = [], added = [];
   for (const [day, r] of Object.entries(days)) {
@@ -826,15 +829,23 @@ async function dtekCheck(env) {
   const yday = kyivDay((nowSec() - 86400) * 1000);
   const keep = Object.fromEntries(Object.entries({ ...prev.days, ...days }).filter(([d]) => d >= yday)); // вчера — для приложения
   const lost = groups.length > 0 && !groups.includes(G); // ДТЭК перекроил группы, нашей больше нет
-  const same = JSON.stringify(keep) === JSON.stringify(prev.days) && JSON.stringify(groups) === JSON.stringify(prev.groups || []) && !!lost === !!prev.lost && att === prev.att;
+  const same = JSON.stringify(keep) === JSON.stringify(prev.days) && JSON.stringify(groups) === JSON.stringify(prev.groups || []) && !!lost === !!prev.lost && att === prev.att && !!attGone === !!prev.attGone;
   if (same) return;
   // экстренные/аварийные отключения: ДТЭК пишет об этом в окне на сайте, а таблица графика может остаться прежней
   const emergency = !!att && /екстрен|аварійн|графік[иі]?\s+(погодинних\s+відключень\s+)?не\s+ді|ГАВ/i.test(att);
-  await env.STATE.put("dtek", JSON.stringify({ group: G, groups, lost, days: keep, upd, att, emergency, at: nowSec() }));
-  if (prev.at && "att" in prev && att && att !== prev.att) { // окно поменялось (при первом запуске после обновления — просто запоминаем)
-    const t = msg([emergency ? "⚠️ <b>ДТЭК: экстренные отключения</b>" : "ℹ️ <b>Сообщение ДТЭК</b>"], quote([esc(att)]), emergency ? "<i>Пока так — график ДТЭК может не действовать</i>" : null);
-    await tgSendAll(env, t, emergency ? undefined : NIGHT_SILENT, undefined, "dtek");
-    await pushSend(env, "schedule", emergency ? "⚠️ ДТЭК: экстренные отключения" : "ℹ️ Сообщение ДТЭК", att);
+  await env.STATE.put("dtek", JSON.stringify({ group: G, groups, lost, days: keep, upd, att, attGone, emergency, at: nowSec() }));
+  // уведомляем только об экстренных отключениях: начались (или ДТЭК изменил текст) и закончились.
+  // Обычные сообщения ДТЭК («технічні роботи» и т.п.) только запоминаем — они то пропадают, то появляются снова.
+  if (prev.at && "att" in prev) {
+    if (emergency && (!prev.emergency || att !== prev.att)) {
+      const t = msg(["⚠️ <b>ДТЭК: экстренные отключения</b>"], quote([esc(att)]), "<i>Пока так — график ДТЭК может не действовать</i>");
+      await tgSendAll(env, t, undefined, undefined, "dtek");
+      await pushSend(env, "schedule", "⚠️ ДТЭК: экстренные отключения", att);
+    } else if (!emergency && prev.emergency) {
+      const t = msg(["✅ <b>ДТЭК: экстренные отключения отменены</b>"], "Снова действует обычный график");
+      await tgSendAll(env, t, NIGHT_SILENT, undefined, "dtek");
+      await pushSend(env, "schedule", "✅ ДТЭК: экстренные отключения отменены", "Снова действует обычный график");
+    }
   }
   if (lost && !prev.lost && prev.at) await tgSendAll(env, msg([`⚠️ <b>Группы ${G} больше нет в графике ДТЭК</b>`], quote(["Похоже, ДТЭК поменял группы", "Выбери свою новую группу: кнопка «📅 График ДТЭК»"])));
   if (!prev.at) return; // первый запуск — без сообщений
