@@ -214,11 +214,17 @@ public class SvetWidget extends AppWidgetProvider {
         String foot = "";
         if (d.optBoolean("offSchedule")) foot = "отключение вне графика";
         else if (cur != null && known && !on) foot = !d.isNull("forecast") ? "к " + hm(cur.optInt("e")) + " заряд ~" + d.optInt("forecast") + "%" : "включат в " + hm(cur.optInt("e"));
-        else if (!d.isNull("tomorrow")) { JSONObject t = d.getJSONObject("tomorrow"); foot = "завтра " + span(t); }
-        else if (n == 0 && !d.isNull("last")) { SimpleDateFormat f = new SimpleDateFormat("d MMM", new Locale("ru")); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); foot = "последнее " + f.format(new Date(d.optLong("last") * 1000)); }
+        // график на завтра — все окна коротко (появляется вечером, как только ДТЭК опубликует)
+        String tom = "";
+        JSONArray ta = d.optJSONArray("tom");
+        int lim = foot.isEmpty() ? 3 : 2; // подпись максимум в 2 строки
+        if (ta != null) for (int i = 0; i < ta.length() && i < lim; i++) tom += (i > 0 ? ", " : "") + span(ta.getJSONObject(i)) + (i == lim - 1 && ta.length() > lim ? "…" : "");
+        if (tom.isEmpty() && !d.isNull("tomorrow")) tom = span(d.getJSONObject("tomorrow"));
+        if (!tom.isEmpty()) foot = foot.isEmpty() ? "завтра " + tom : foot + "\nзавтра " + tom;
+        if (foot.isEmpty() && n == 0 && !d.isNull("last")) { SimpleDateFormat f = new SimpleDateFormat("d MMM", new Locale("ru")); f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv")); foot = "последнее " + f.format(new Date(d.optLong("last") * 1000)); }
         if (foot.isEmpty() && got > 0) foot = "обновлено " + clock(got / 1000); // видно, если телефон не даёт обновляться
         // сколько строк влезает по высоте виджета (поля 24 + плашка 20 + заголовок 28 + подпись)
-        int rowH = Math.round(rowSp * 1.2f + 16 * sc * 1.3f + 8), footH = Math.round(17 * sc * 1.35f + 4);
+        int rowH = Math.round(rowSp * 1.2f + 16 * sc * 1.3f + 8), footH = Math.round(17 * sc * 1.35f * (foot.contains("\n") ? 2 : 1) + 4);
         int avail = hDp - 24 - 20 - Math.max(32, Math.round(18 * sc * 1.4f)) - 4, cap = Math.max(1, Math.min(ROW.length, avail / rowH));
         if (!foot.isEmpty() && Math.min(n, cap) * rowH > avail - footH) cap = Math.max(1, (avail - footH) / rowH);
         int start = n > cap ? Math.max(0, Math.min(cap >= 2 ? first - 1 : first, n - cap)) : 0;
