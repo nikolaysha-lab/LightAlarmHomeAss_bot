@@ -579,7 +579,7 @@ async function pushRegister(request, env) {
   if (ok(b.old)) delete reg.tokens[b.old];
   reg.tokens[b.token] = { at: nowSec(), name: String(b.name || "").slice(0, 40) };
   const keys = Object.keys(reg.tokens).sort((x, y) => reg.tokens[y].at - reg.tokens[x].at);
-  for (const k of keys.slice(30)) delete reg.tokens[k]; // не больше 30 телефонов
+  for (const k of keys.slice(10)) delete reg.tokens[k]; // не больше 10 телефонов: на бесплатном Cloudflare 50 запросов на запуск
   await env.STATE.put("fcm", JSON.stringify(reg));
   return new Response(JSON.stringify({ ok: true, devices: Object.keys(reg.tokens).length }), { headers: { "Content-Type": "application/json" } });
 }
@@ -900,16 +900,26 @@ function addrLine(x) { // строка для сообщений: причина
   if (!x || !x.ok || !x.off) return null;
   return row("🛠", "", `ДТЭК: ${esc(x.reason || "отключение")}` + (x.end ? ` · обещают до ${esc(x.end)}` : ""));
 }
-// пока света нет: проверяем адрес; если ДТЭК подтвердил отключение или сменил время — сообщаем
+// пока света нет: проверяем адрес; если ДТЭК подтвердил отключение или сменил время — сообщаем.
+// Лимиты бесплатного Cloudflare: браузер 10 мин в сутки (UTC) на всё — нам до 6 мин, остальное картинкам графика;
+// и не чаще 1 запуска браузера в 10 сек. Поэтому: в первый час отключения — раз в 15 мин, дальше — раз в 30.
+const ADDR_BUDGET = 360; // секунд браузера в сутки на проверку адреса
 async function addrCheck(env) {
   const st = (await getState(env)) || {};
+  if (st.grid_on !== false) return; // свет есть — сайт ДТЭК не трогаем (старая запись не мешает: она раньше начала отключения)
   const prev = (await env.STATE.get("addr", "json")) || {};
-  if (st.grid_on !== false) { if (prev.res && prev.res.off) await env.STATE.put("addr", JSON.stringify({ at: nowSec(), res: null })); return; }
-  const outStart = st.since || 0;
-  if (prev.at && prev.at >= outStart && nowSec() - prev.at < ADDR_EVERY) return;
-  const res = await dtekAddr(env);
+  const now = nowSec(), outStart = st.since || 0, day = new Date(now * 1000).toISOString().slice(0, 10); // сутки лимита — по UTC
+  const used = prev.day === day ? prev.used || 0 : 0;
+  if (used >= ADDR_BUDGET || (prev.day === day && prev.capped)) return;
+  const every = now - outStart < 3600 ? 15 * 60 : 30 * 60;
+  if (prev.at && prev.at >= outStart && now - prev.at < every) return;
+  const t0 = Date.now(), res = await dtekAddr(env), spent = Math.round((Date.now() - t0) / 1000);
+  const busy = !res.ok && /\b429\b/.test(res.err + " " + (res.raw || ""));
+  const capped = busy && /time limit|limit exceeded/i.test(res.err + " " + (res.raw || ""));
   const old = prev.at >= outStart ? prev.res : null;
-  await env.STATE.put("addr", JSON.stringify({ at: nowSec(), res: res.ok ? res : (old || null), err: res.ok ? null : res.err }));
+  // браузер занят (картинка графика в ту же минуту) — повторим через минуту, время проверки не записываем
+  await env.STATE.put("addr", JSON.stringify({ at: busy && !capped ? prev.at || 0 : now, res: res.ok ? res : (old || null),
+    err: res.ok ? null : res.err, day, used: used + spent, capped: capped || undefined }));
   if (!res.ok) { console.log("addr: " + res.err + " · " + (res.raw || "")); return; }
   if (!res.off) return;
   if (old && old.off && old.reason === res.reason && old.end === res.end) return; // ничего нового
