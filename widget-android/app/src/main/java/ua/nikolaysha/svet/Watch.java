@@ -16,6 +16,21 @@ import java.util.concurrent.TimeUnit;
 final class Watch {
     private Watch() {}
 
+    /** Стоит ли «Светлячок» на часах. В фоне спрашиваем часы (до 3 с), на главном потоке — по последнему ответу. */
+    static boolean hasApp(Context c) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return Push.p(c).getBoolean("watchApp", false);
+        try {
+            CapabilityInfo ci = Tasks.await(Wearable.getCapabilityClient(c.getApplicationContext())
+                    .getCapability("svet_watch", CapabilityClient.FILTER_REACHABLE), 3, TimeUnit.SECONDS);
+            boolean has = !ci.getNodes().isEmpty();
+            Push.p(c).edit().putBoolean("watchApp", has).apply();
+            return has;
+        } catch (Exception e) { return Push.p(c).getBoolean("watchApp", false); }
+    }
+
+    /** Обновить запомненный ответ (при открытии приложения) */
+    static void refresh(Context c) { Context app = c.getApplicationContext(); new Thread(() -> hasApp(app)).start(); }
+
     static void send(Context c, String json) {
         Context app = c.getApplicationContext();
         new Thread(() -> {

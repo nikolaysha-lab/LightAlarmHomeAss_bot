@@ -212,7 +212,7 @@ final class Push {
         nb.extend(wear); // отдаём уведомление на часы
         // на часах стоит свой «Светлячок» — он покажет событие сам, телефонное туда не дублируем
         if (!"update".equals(type)) {
-            if (p(c).getBoolean("watchApp", false)) nb.setLocalOnly(true);
+            if (Watch.hasApp(c)) nb.setLocalOnly(true);
             String h2 = head(title);
             java.util.Map<String, String> w = new java.util.HashMap<>();
             w.put("type", type); w.put("title", ("on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);

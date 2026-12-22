@@ -35,19 +35,24 @@ public class WatchListener extends WearableListenerService {
         NotificationChannel ch = new NotificationChannel("alerts", "Свет и батарея", NotificationManager.IMPORTANCE_HIGH);
         ch.enableVibration(false); // вибрируем сами — у каждого события свой ритм
         nm.createNotificationChannel(ch);
+        NotificationChannel quiet = new NotificationChannel("log", "Свет и батарея (в списке)", NotificationManager.IMPORTANCE_LOW);
+        nm.createNotificationChannel(quiet);
+        boolean screenOn = c.getSystemService(android.os.PowerManager.class).isInteractive();
         Intent open = new Intent(c, AlertActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(c, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String title = d.optString("title"), text = d.optString("w_text");
-        Notification n = new Notification.Builder(c, "alerts")
+        // экран выключен — уведомление само откроет круг на весь экран;
+        // включён — круг открываем сами, а уведомление кладём в список тихо (без плашки поверх круга)
+        Notification.Builder nb = new Notification.Builder(c, screenOn ? "log" : "alerts")
                 .setSmallIcon(R.drawable.ic_notif)
                 .setColor(color(type))
                 .setContentTitle(title)
                 .setContentText(text)
                 .setContentIntent(pi)
-                .setFullScreenIntent(pi, true) // экран в стиле плитки всплывает сам
                 .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_STATUS)
-                .build();
+                .setCategory(Notification.CATEGORY_STATUS);
+        if (!screenOn) nb.setFullScreenIntent(pi, true);
+        Notification n = nb.build();
         nm.notify("off".equals(type) || "on".equals(type) ? 1 : 2, n);
         Vibrator v = c.getSystemService(Vibrator.class);
         if (v != null) {
@@ -56,6 +61,16 @@ public class WatchListener extends WearableListenerService {
             v.vibrate(VibrationEffect.createWaveform(p, -1));
         }
         // экран включён — открываем сразу (полноэкранное уведомление при включённом экране показывает только плашку)
-        try { c.startActivity(open); } catch (Exception ignored) {}
+        if (screenOn) {
+            AlertActivity.shownAt = 0;
+            try { c.startActivity(open); } catch (Exception ignored) {}
+            final int id = "off".equals(type) || "on".equals(type) ? 1 : 2;
+            final Notification loud = new Notification.Builder(c, "alerts").setSmallIcon(R.drawable.ic_notif).setColor(color(type))
+                    .setContentTitle(title).setContentText(text).setContentIntent(pi).setAutoCancel(true).build();
+            // часы не дали открыть круг — тогда хотя бы обычная плашка, чтобы событие не потерялось
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (System.currentTimeMillis() - AlertActivity.shownAt > 5000) nm.notify(id, loud);
+            }, 1500);
+        }
     }
 }

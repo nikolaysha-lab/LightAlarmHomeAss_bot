@@ -16,7 +16,10 @@ import org.json.JSONObject;
 /** Всплывающий экран в стиле плитки: кольцо заряда по краю, событие, крупный процент, когда хватит / когда включат.
  *  Нажатие или свайп — закрыть. Из списка приложений — последнее событие. */
 public class AlertActivity extends Activity {
+    static volatile long shownAt; // когда круг последний раз показался на экране
     Face face;
+
+    @Override protected void onResume() { super.onResume(); shownAt = System.currentTimeMillis(); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);

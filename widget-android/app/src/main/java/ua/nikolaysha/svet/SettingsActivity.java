@@ -171,6 +171,7 @@ public class SettingsActivity extends Activity {
         // открыли приложение — сразу оживляем виджет: ставим фоновое обновление, качаем данные и перерисовываем
         new Thread(() -> { SvetWidget.fetchSafe(this); SvetWidget.renderAll(this); runOnUiThread(() -> { showDiag(); showUpdate(); }); }).start();
         Push.ensure(this); // телефон сообщает боту, куда слать пуши
+        Watch.refresh(this);
         Update.p(this).edit().remove("state").putBoolean("busy", false).apply();
         if (getIntent().getBooleanExtra("install", false) && Update.available(this) > 0) Update.install(this, this::showUpdate);
         // первый запуск на Android 13+: сразу спросить про уведомления
