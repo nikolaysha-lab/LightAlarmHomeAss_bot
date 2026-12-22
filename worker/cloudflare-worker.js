@@ -981,11 +981,16 @@ async function addrCheck(env) {
     err: res.ok ? null : res.err, day, used: used + spent, capped: capped || undefined }));
   if (!res.ok) { console.log("addr: " + res.err + " · " + (res.raw || "")); return; }
   if (!res.off) return;
-  if (old && old.off && old.reason === res.reason && old.end === res.end) return; // ничего нового
-  const head = old && old.off ? "🛠 <b>ДТЭК изменил время восстановления</b>" : "🛠 <b>ДТЭК: отключение по нашему адресу</b>";
+  // отключение по графику — «Свет пропал» уже сказал, когда включат; отдельно сообщаем только об авариях,
+  // экстренных и ремонтных отключениях (и если такое сменило время)
+  const sched = r => /графік|стабілізац/i.test(r && r.reason || "");
+  if (sched(res)) return;
+  if (old && old.off && !sched(old) && old.reason === res.reason && old.end === res.end) return; // ничего нового
+  const again = old && old.off && !sched(old); // уже сообщали о не-плановом — значит, поменялось время
+  const head = again ? "🛠 <b>ДТЭК изменил время восстановления</b>" : "🛠 <b>ДТЭК: отключение по нашему адресу</b>";
   const text = msg([head], quote([row("⚠️", "", "Причина: " + esc(res.reason || "не указана")), res.start ? row("🕒", "", "с " + esc(res.start)) : null, res.end ? row("✅", "", "обещают свет до " + esc(res.end)) : null].filter(Boolean)));
   await tgSendAll(env, text, undefined, undefined, "light");
-  await pushSend(env, "off", old && old.off ? "🛠 ДТЭК: новое время восстановления" : "🛠 ДТЭК: " + (res.reason || "отключение по адресу"),
+  await pushSend(env, "off", again ? "🛠 ДТЭК: новое время восстановления" : "🛠 ДТЭК: " + (res.reason || "отключение по адресу"),
     plainLines(text).slice(1).join("\n"));
 }
 // ---------- карточка графика ДТЭК картинкой (встроенный браузер Cloudflare, ~3 сек на снимок) ----------
