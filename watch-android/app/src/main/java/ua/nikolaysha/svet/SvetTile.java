@@ -129,7 +129,7 @@ public class SvetTile extends TileService {
             float s0 = Math.max(pos, r.optInt("a") / 4f), s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
             if (s1 - s0 < 0.5f) continue;
             if (s0 - pos >= 0.5f) day.addContent(gap(s0 - pos, 5));
-            day.addContent(line(s1 - s0, st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE, 5));
+            day.addContent(flat(s1 - s0, st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE, 5));
             pos = s1;
         }
         if (pos == 0) day.addContent(gap(1, 5));
@@ -304,6 +304,12 @@ public class SvetTile extends TileService {
             pos = c + w;
         }
         return a.build();
+    }
+    /** отрезок кольца суток с ровными концами: начало и конец точно по времени, без скруглений */
+    static LayoutElementBuilders.ArcLine flat(float deg, int color, int thick) {
+        return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
+                .setColor(ColorBuilders.argb(color))
+                .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
     }
     static LayoutElementBuilders.ArcLine blackCap(float deg, int thick) {
         return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
