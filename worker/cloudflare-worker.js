@@ -631,6 +631,21 @@ async function appRelease(env) {
   await tgSendAll(env, `📲 <b>Виджет «Свет дома» обновился</b> — версия 1.${m[2]}\nОткрой ссылку на телефоне и поставь поверх старой — виджеты и настройки останутся.`,
     SILENT, { inline_keyboard: [[{ text: "⬇️ Скачать APK", url: APK_URL }]] });
 }
+// режим «Лифт» (телефон ребёнка): за 10 минут до отключения по графику — «не садись в лифт».
+// Пуш уходит всем телефонам, но показывают его только телефоны в режиме «Лифт»
+async function liftSoon(env) {
+  const d = await env.STATE.get("dtek", "json");
+  if (!d || d.emergency) return;
+  const today = kyivDay(), p = kyivTime().split(":"), nm = Number(p[0]) * 60 + Number(p[1]);
+  const slot = (d.days[today] || []).find(([a]) => a - nm >= 9 && a - nm <= 10);
+  if (!slot) return;
+  const key = today + "-" + slot[0];
+  if ((await env.STATE.get("lift_soon")) === key) return;
+  const st = await getState(env);
+  if (st && st.grid_on === false) return; // света и так нет
+  await env.STATE.put("lift_soon", key);
+  await pushSend(env, "soon", "⚠️ Через 10 мин отключат свет", `в ${hm(slot[0])} по графику — лифтом не пользуйся`);
+}
 // новая сборка для часов (релизы watch-vN не «последние») — по ленте релизов, ссылка в бот
 async function watchRelease(env) {
   const r = await fetch("https://github.com/nikolaysha-lab/LightAlarmHomeAss_bot/releases.atom", { headers: { "user-agent": "power-watch" } });
@@ -1325,6 +1340,7 @@ export default {
       try { await deferSends(env, check); } catch (e) { console.log("Ошибка: " + e.message); }
       try { await addrCheck(env); } catch (e) { console.log("addr: " + e.message); }
       try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
+      try { await deferSends(env, liftSoon); } catch (e) { console.log("lift: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 0) try { await deferSends(env, dtekCheck); } catch (e) { console.log("dtek: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 5) try { await deferSends(env, appRelease); } catch (e) { console.log("apk: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 6) try { await deferSends(env, watchRelease); } catch (e) { console.log("watch apk: " + e.message); }

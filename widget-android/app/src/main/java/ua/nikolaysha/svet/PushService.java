@@ -18,6 +18,11 @@ public class PushService extends FirebaseMessagingService {
         SvetWidget.renderAll(this);
         Push.p(this).edit().putLong("last", System.currentTimeMillis()).putString("lastType", type).apply();
         if ("refresh".equals(type)) return;
+        if (Push.lift(this)) { // телефон ребёнка: только про лифт (свет пропал / дали / скоро отключат)
+            if ("off".equals(type) || "on".equals(type) || "soon".equals(type)) Push.showLift(this, type);
+            return;
+        }
+        if ("soon".equals(type)) return; // «скоро отключат» — только для режима «Лифт»
         if (Push.quiet(this) && !"critical".equals(type)) return; // «Тихо до утра» — только виджет
         String title = d.get("title"), body = d.get("body");
         Push.show(this, type, title == null ? "Светлячок" : title, body == null ? "" : body, d);
