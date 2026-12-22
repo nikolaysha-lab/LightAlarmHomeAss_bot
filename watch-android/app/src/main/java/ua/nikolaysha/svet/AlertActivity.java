@@ -78,9 +78,12 @@ public class AlertActivity extends Activity {
                 for (int i = 0; i < L.length && i < 5; i++) {
                     String t = L[i].replaceAll("^[^\\p{L}\\p{N}]+", "").replace("  ", " ");
                     if (i > 0) t = t.replaceAll(" · .*$", ""); // на часах только время отключения
-                    if (t.startsWith("было")) { // прежний график — мелко и серым, чтобы влез в круг
-                        text(cv, t, cx, y, w * 0.045f, 0xFF888888, false);
-                        y += h * 0.08f;
+                    if (t.startsWith("было")) { // прежний график — мелко и серым, по интервалу в строку
+                        String[] P = t.replaceFirst("^было:?\\s*", "").split(",\\s*");
+                        for (int k = 0; k < P.length && k < 3; k++) {
+                            text(cv, (k == 0 ? "было " : "") + P[k], cx, y, w * 0.045f, 0xFF888888, false);
+                            y += h * 0.06f;
+                        }
                         continue;
                     }
                     boolean first = i == 0;
@@ -90,6 +93,7 @@ public class AlertActivity extends Activity {
                 if (L.length > 5) text(cv, "ещё " + (L.length - 5) + " — в телефоне", cx, y, w * 0.05f, 0xFF888888, false);
                 return;
             }
+            if ("battery".equals(type)) head = head.replaceAll("\\s*\\d+%$", ""); // процент и так крупно в центре
             text(cv, "● " + head, cx, cy - h * 0.2f, w * 0.068f, col, true); // заголовок — только здесь, у графика свой
             if (soc >= 0) {
                 text(cv, soc + "%", cx, cy + w * 0.07f, w * 0.22f, 0xFFFFFFFF, true);
@@ -98,7 +102,7 @@ public class AlertActivity extends Activity {
                 text(cv, d.optString("w_note"), cx, cy + w * 0.02f, w * 0.07f, 0xFFFFFFFF, true);
             }
             text(cv, d.optString("w_next"), cx, cy + h * 0.25f, w * 0.064f, 0xFFFFFFFF, false);
-            text(cv, d.optString("w_was"), cx, cy + h * 0.33f, w * 0.05f, 0xFF888888, false);
+            if (!"off".equals(type)) text(cv, d.optString("w_was"), cx, cy + h * 0.33f, w * 0.05f, 0xFF888888, false);
         }
     }
 }

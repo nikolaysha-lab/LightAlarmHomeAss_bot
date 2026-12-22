@@ -365,7 +365,7 @@ async function handleBms(request, env) {
       await tgSendAll(env, socText, lvl > 20 ? NIGHT_SILENT : undefined, undefined, "soc");
       const sl = plainLines(socText);
       await pushSend(env, lvl <= 10 ? "critical" : "battery", (lvl <= 10 ? "‼️ " : "🟠 ") + sl[0].replace(/^[🪫🔋‼️\s]+/u, ""), sl.slice(1).join("\n"),
-        pushCard({ ...b, fresh: true }, lh && st.grid_on === false ? plainLines(lh)[0].replace(/^.*?·\s*/, "света нет ") : "", pl));
+        pushCard({ ...b, fresh: true }, lh && st.grid_on === false ? plainLines(lh)[0].replace(/^.*?·\s*/, "без света ") : "", pl));
     }
     // начало заряда: запоминаем, с какого % и когда начали (сбрасываем, если батарея снова пошла в разряд)
     if (b.current > 0.5 && !alerts.cs && soc < 100) { alerts.cs = { soc, at: now, wh: st.tot_in || 0 }; changed = true; }
