@@ -364,7 +364,8 @@ async function handleBms(request, env) {
       const socText = msg([title], [lh, battHead(b), timeCell(b)].filter(Boolean).join("\n"), quote([fl, pl].filter(Boolean)));
       await tgSendAll(env, socText, lvl > 20 ? NIGHT_SILENT : undefined, undefined, "soc");
       const sl = plainLines(socText);
-      await pushSend(env, "battery", "🟠 " + sl[0].replace(/^[🪫🔋‼️\s]+/u, ""), sl.slice(1).join("\n"));
+      await pushSend(env, "battery", "🟠 " + sl[0].replace(/^[🪫🔋‼️\s]+/u, ""), sl.slice(1).join("\n"),
+        pushCard({ ...b, fresh: true }, lh && st.grid_on === false ? plainLines(lh)[0].replace(/^.*?·\s*/, "света нет ") : "", pl));
     }
     // начало заряда: запоминаем, с какого % и когда начали (сбрасываем, если батарея снова пошла в разряд)
     if (b.current > 0.5 && !alerts.cs && soc < 100) { alerts.cs = { soc, at: now, wh: st.tot_in || 0 }; changed = true; }
@@ -548,8 +549,15 @@ function plainLines(html) {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
     .split("\n").map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
-async function pushSend(env, type, title, body) {
-  if (env.__q) { env.__q.push(e => pushSend(e, type, title, body)); return; } // как и Telegram — после записи состояния
+// поля карточки в шторке: заряд крупно, строка под ним, строка справа от заголовка, нижний ряд
+const noIcon = t => String(t || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+function pushCard(b, right, pl) {
+  const fresh = b && b.fresh && b.soc != null;
+  return { soc: fresh ? String(Math.round(b.soc)) : "", note: fresh ? noIcon(plainLines(timeCell(b) || "")[0]) : "",
+    right: noIcon(right), r1: pl ? noIcon(plainLines(pl).join(" ")) : "" };
+}
+async function pushSend(env, type, title, body, card) {
+  if (env.__q) { env.__q.push(e => pushSend(e, type, title, body, card)); return; } // как и Telegram — после записи состояния
   if (!env.FCM_SERVICE_ACCOUNT) return;
   try {
     const reg = (await env.STATE.get("fcm", "json")) || { tokens: {} };
@@ -557,6 +565,7 @@ async function pushSend(env, type, title, body) {
     if (!toks.length) return;
     const a = await fcmAccess(env);
     const data = { type, title: String(title || ""), body: String(body || ""), ts: String(nowSec()) };
+    if (card) for (const [k, v] of Object.entries(card)) if (v) data["c_" + k] = String(v); // старые версии приложения их просто не читают
     let dead = false;
     for (const token of toks) {
       const r = await fetch(`https://fcm.googleapis.com/v1/projects/${a.pid}/messages:send`, { method: "POST",
@@ -663,7 +672,8 @@ async function setGrid(env, gridOn, volts, source, bmsData) {
   let pl = null; try { pl = await progLine(env, b, gridOn); } catch (e) { console.log("prog: " + e.message); }
   const text = gridMsg(gridOn, kyivTime(), dur, b, volts, last, pl);
   await tgSendAll(env, text, undefined, gridKb(gridOn, now, env), "light");
-  await pushSend(env, gridOn ? "on" : "off", (gridOn ? "🟢 Свет дали · " : "🔴 Свет пропал · ") + kyivTime(), plainLines(text).slice(1).join("\n"));
+  await pushSend(env, gridOn ? "on" : "off", (gridOn ? "🟢 Свет дали · " : "🔴 Свет пропал · ") + kyivTime(), plainLines(text).slice(1).join("\n"),
+    pushCard(b, (gridOn ? "не было " : "свет был ") + dur, pl));
 }
 // 📅 строка прогноза: когда по графику вернут свет и сколько останется / следующее отключение
 async function progLine(env, b, gridOn) {

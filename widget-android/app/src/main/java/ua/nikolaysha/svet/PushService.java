@@ -19,6 +19,6 @@ public class PushService extends FirebaseMessagingService {
         Push.p(this).edit().putLong("last", System.currentTimeMillis()).putString("lastType", type).apply();
         if ("refresh".equals(type)) return;
         String title = d.get("title"), body = d.get("body");
-        Push.show(this, type, title == null ? "Свет дома" : title, body == null ? "" : body);
+        Push.show(this, type, title == null ? "Свет дома" : title, body == null ? "" : body, d);
     }
 }

@@ -6,7 +6,14 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.os.Build;
+import android.widget.RemoteViews;
+
+import java.util.Map;
 
 import com.google.firebase.messaging.FirebaseMessaging;
 
@@ -45,19 +52,82 @@ final class Push {
         }
     }
 
-    static void show(Context c, String type, String title, String body) {
+    static void show(Context c, String type, String title, String body) { show(c, type, title, body, null); }
+
+    /** Шкала заряда картинкой — так цвет работает на любой версии Android */
+    static Bitmap bar(int pct, int color) {
+        int w = 600, h = 16;
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0x33888888);
+        cv.drawRoundRect(new RectF(0, 0, w, h), h / 2f, h / 2f, p);
+        p.setColor(color);
+        float fw = Math.max(h, w * Math.max(0, Math.min(100, pct)) / 100f);
+        if (pct > 0) cv.drawRoundRect(new RectF(0, 0, fw, h), h / 2f, h / 2f, p);
+        return b;
+    }
+
+    /** Заголовок без значка и времени: «🔴 Свет пропал · 08:10» → «Свет пропал» */
+    static String head(String title) {
+        String t = title.replaceAll("^[^\\p{L}\\p{N}]+", "");
+        int i = t.indexOf(" · "); if (i > 0 && t.substring(i + 3).matches("\\d{1,2}:\\d{2}.*")) t = t.substring(0, i);
+        i = t.indexOf(" — "); if (i > 0) t = t.substring(0, i);
+        return t.trim();
+    }
+
+    static String g(Map<String, String> d, String k) { String v = d == null ? null : d.get(k); return v == null ? "" : v; }
+
+    static void show(Context c, String type, String title, String body, Map<String, String> d) {
         channels(c);
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         int color = "off".equals(type) ? 0xFFFF5A5F : "on".equals(type) ? 0xFF3ECF7A : "battery".equals(type) ? 0xFFFFB547 : 0xFF4AA3FF;
         PendingIntent open = SvetWidget.link(c, "schedule".equals(type) ? SvetWidget.OPEN_DTEK : SvetWidget.OPEN_APP, 20);
-        Notification n = new Notification.Builder(c, type)
+        Notification.Builder nb = new Notification.Builder(c, type)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setColor(color)
                 .setContentTitle(title)
                 .setContentText(body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body)
-                .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setContentIntent(open)
+                .setContentIntent(open);
+        String soc = g(d, "c_soc"), note = g(d, "c_note"), right = g(d, "c_right"), r1 = g(d, "c_r1");
+        boolean card = ("off".equals(type) || "on".equals(type) || "battery".equals(type)) && !(soc.isEmpty() && right.isEmpty());
+        if (card) {
+            // карточка как у виджета; свёрнуто — одна строка: «Свет пропал · 100% · хватит до 02:05»
+            String h = head(title);
+            StringBuilder line = new StringBuilder(h);
+            if (!soc.isEmpty()) line.append(" · ").append(soc).append('%');
+            if (!note.isEmpty()) line.append(" · ").append(note.replaceAll(" · .*$", ""));
+            else if (!right.isEmpty()) line.append(" · ").append(right);
+            RemoteViews small = new RemoteViews(c.getPackageName(), R.layout.notif_small);
+            small.setTextViewText(R.id.n_line, line);
+            RemoteViews big = new RemoteViews(c.getPackageName(), R.layout.notif_big);
+            big.setInt(R.id.n_stripe, "setBackgroundColor", color);
+            big.setTextViewText(R.id.n_head, h);
+            big.setTextColor(R.id.n_head, color);
+            big.setTextViewText(R.id.n_right, right);
+            if (soc.isEmpty()) {
+                big.setViewVisibility(R.id.n_battrow, android.view.View.GONE);
+                big.setViewVisibility(R.id.n_bar, android.view.View.GONE);
+            } else {
+                big.setTextViewText(R.id.n_soc, soc + "%");
+                big.setTextViewText(R.id.n_note, note);
+                int pct = 0; try { pct = Integer.parseInt(soc); } catch (Exception ignored) {}
+                big.setImageViewBitmap(R.id.n_bar, bar(pct, color));
+            }
+            big.setTextViewText(R.id.n_r1, r1);
+            big.setViewVisibility(R.id.n_r1, r1.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
+            // часы (Galaxy Watch) карточку не показывают — им короткий текст без шкал и значков
+            StringBuilder w = new StringBuilder();
+            if (!soc.isEmpty()) w.append(soc).append('%');
+            for (String part : new String[]{note, right, r1}) if (!part.isEmpty()) w.append(w.length() > 0 ? "\n" : "").append(part);
+            nb.setContentTitle(h).setContentText(w.toString().replace("\n", " · "));
+            nb.extend(new Notification.WearableExtender()); // явно отдаём уведомление на часы
+        } else {
+            nb.setStyle(new Notification.BigTextStyle().bigText(body));
+        }
+        Notification n = nb
                 .setAutoCancel(true)
                 .setCategory("schedule".equals(type) ? Notification.CATEGORY_EVENT : Notification.CATEGORY_STATUS)
                 .build();

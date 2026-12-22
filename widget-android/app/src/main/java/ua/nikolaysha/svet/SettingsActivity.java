@@ -153,8 +153,12 @@ public class SettingsActivity extends Activity {
             col.addView(cb, new LinearLayout.LayoutParams(-1, -2));
         }
         Button test = new Button(this); test.setText("Проверить: показать пример"); test.setAllCaps(false);
-        test.setOnClickListener(x -> Push.show(this, "off", "🔴 Свет пропал · пример",
-                "🔋 85% · ⏱ хватит ~16 ч\n📅 по графику включение в 18:00\nЭто проверка — так будет выглядеть настоящее уведомление."));
+        test.setOnClickListener(x -> {
+            java.util.Map<String, String> d = new java.util.HashMap<>();
+            d.put("c_soc", "85"); d.put("c_note", "хватит до 02:05 · 16 ч"); d.put("c_right", "свет был 4 ч 20 мин");
+            d.put("c_r1", "по графику включение в 18:00 (это пример)");
+            Push.show(this, "off", "🔴 Свет пропал · пример", "🔋 85% · хватит ~16 ч\n📅 по графику включение в 18:00", d);
+        });
         col.addView(test, new LinearLayout.LayoutParams(-1, -2));
         col.addView(text("Чтобы о свете и графике не приходило дважды: в боте «Открыть» → «Оповещения» выключи «Свет пропал / появился» и «График ДТЭК». Бот останется запасным каналом.", 13, false));
 
