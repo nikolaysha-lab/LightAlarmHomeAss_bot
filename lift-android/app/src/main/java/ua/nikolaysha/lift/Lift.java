@@ -30,7 +30,7 @@ final class Lift {
 
     static boolean known(String type) { return "soon".equals(type) || "off".equals(type) || "on".equals(type); }
     static String title(String type) {
-        return "soon".equals(type) ? "⚡ Через 10 минут уйдёт свет" : "off".equals(type) ? "🔴 Свет пропал" : "🟢 Свет вернулся";
+        return "soon".equals(type) ? "⚡ Через 10 минут уйдёт свет" : "off".equals(type) ? "🔴 Свет пропал" : "✅ Свет вернулся";
     }
     static String text(String type) {
         return "soon".equals(type) ? "Лифт — под запретом. Только лестница."
