@@ -32,7 +32,7 @@ import java.util.TimeZone;
  *  Данные — те же, что у виджета на телефоне (/widget); обновляется раз в 10 минут и сразу при каждом событии с телефона. */
 public class SvetTile extends TileService {
     static final String URL_DATA = "https://power-watch.nikolaysha.workers.dev/widget";
-    static final int GREEN = 0xFF3ECF7A, RED = 0xFFFF5A5F, AMBER = 0xFFFFB547, GRAY = 0xFF2A2A2A;
+    static final int GREEN = 0xFF3ECF7A, RED = 0xFFFF5A5F, AMBER = 0xFFFFB547, BLUE = 0xFF4AA3FF, GRAY = 0xFF2A2A2A;
 
     static void refresh(Context c) {
         try { TileService.getUpdater(c).requestUpdate(SvetTile.class); } catch (Exception ignored) {}
@@ -102,28 +102,63 @@ public class SvetTile extends TileService {
         JSONArray tom = d.optJSONArray("tom");
         if (next.isEmpty() && tom != null && tom.length() > 0) next = "завтра с " + hm(tom.optJSONObject(0).optInt("a"));
 
-        // кольцо: серая подложка, заряд цветом, засечки на 10/20/50 % (начало кольца — сверху)
-        LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .addContent(arc(360, GRAY))
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
-        if (soc > 0) ring.addContent(arc(3.6f * Math.min(100, soc), col));
-        ring.addContent(new LayoutElementBuilders.Arc.Builder()
+        String watts = d.has("w") && !d.isNull("w") && !note.equals("заряжена") ? " · " + d.optInt("w") + " Вт" : "";
+        String tomL = tom != null && tom.length() > 0 && !next.startsWith("завтра") ? "завтра с " + hm(tom.optJSONObject(0).optInt("a")) : "";
+        java.util.Calendar k = java.util.Calendar.getInstance(TimeZone.getTimeZone("Europe/Kyiv"));
+        int nowMin = k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE);
+
+        // внешнее кольцо — сутки (0 ч сверху): отключения по графику ДТЭК, прошедшие бледнее, белая точка — сейчас
+        LayoutElementBuilders.Arc.Builder day = new LayoutElementBuilders.Arc.Builder()
+                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
+        float cur = 0;
+        if (rows != null) for (int i = 0; i < rows.length(); i++) {
+            JSONObject r = rows.optJSONObject(i); if (r == null) continue;
+            String st = r.optString("state");
+            float s0 = r.optInt("a") / 4f, s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
+            s0 = Math.max(s0, cur); if (s1 - s0 < 0.5f) continue;
+            if (s0 - cur >= 0.5f) day.addContent(gap(s0 - cur, 5));
+            int c = st.equals("now") || st.equals("next") ? BLUE : st.equals("done") ? 0xFF2F5F8F : 0xFF24384C;
+            day.addContent(line(s1 - s0, c, 5));
+            cur = s1;
+        }
+        if (cur == 0) day.addContent(gap(1, 5)); // пустая дуга не нужна, но и пустой Arc — тоже
+        LayoutElementBuilders.Arc dot = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(35)).addContent(line(2, 0xFF000000))
-                .addContent(gap(34)).addContent(line(2, 0xFF000000))
-                .addContent(gap(106)).addContent(line(2, 0xFF000000))
+                .addContent(gap(Math.max(0.5f, nowMin / 4f - 2), 8)).addContent(line(4, 0xFFFFFFFF, 8)).build();
+
+        // внутреннее кольцо — заряд, засечки на 10/20/50 %
+        LayoutElementBuilders.Box.Builder inner = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(new ModifiersBuilders.Padding.Builder()
+                        .setAll(DimensionBuilders.dp(11)).build()).build())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .addContent(arc(360, GRAY));
+        if (soc > 0) inner.addContent(arc(3.6f * Math.min(100, soc), col));
+        inner.addContent(new LayoutElementBuilders.Arc.Builder()
+                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
+                .addContent(gap(35, 8)).addContent(line(2, 0xFF000000, 8))
+                .addContent(gap(34, 8)).addContent(line(2, 0xFF000000, 8))
+                .addContent(gap(106, 8)).addContent(line(2, 0xFF000000, 8))
                 .build());
 
         LayoutElementBuilders.Column.Builder mid = new LayoutElementBuilders.Column.Builder()
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .addContent(text("● " + head, 14, col, true))
-                .addContent(space(2))
-                .addContent(text(soc >= 0 ? soc + "%" : "–", 44, 0xFFFFFFFF, true));
-        if (!note.isEmpty()) mid.addContent(text(note, 13, 0xFFBBBBBB, false));
-        if (!next.isEmpty()) mid.addContent(space(2)).addContent(text(next, 14, 0xFFFFFFFF, false));
-        ring.addContent(mid.build());
+                .addContent(text("● " + head, 13, col, true))
+                .addContent(text(soc >= 0 ? soc + "%" : "–", 40, 0xFFFFFFFF, true));
+        if (!note.isEmpty()) mid.addContent(text(note + watts, 12, 0xFFBBBBBB, false));
+        if (!next.isEmpty()) mid.addContent(space(2)).addContent(text(next, 13, 0xFFFFFFFF, false));
+        if (!tomL.isEmpty()) mid.addContent(text(tomL, 11, 0xFF888888, false));
+        inner.addContent(mid.build());
+
+        LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .addContent(arc(360, GRAY, 5))
+                .addContent(day.build())
+                .addContent(dot)
+                .addContent(inner.build());
 
         // нажатие — открыть «Светлячок» на часах (последнее событие)
         LayoutElementBuilders.Box root = new LayoutElementBuilders.Box.Builder()
@@ -143,19 +178,20 @@ public class SvetTile extends TileService {
                 .build();
     }
 
-    static LayoutElementBuilders.Arc arc(float deg, int color) {
+    static LayoutElementBuilders.Arc arc(float deg, int color) { return arc(deg, color, 8); }
+    static LayoutElementBuilders.Arc arc(float deg, int color, int dp) {
         return new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(line(deg, color)).build();
+                .addContent(line(deg, color, dp)).build();
     }
-    static LayoutElementBuilders.ArcLine line(float deg, int color) {
+    static LayoutElementBuilders.ArcLine line(float deg, int color, int dp) {
         return new LayoutElementBuilders.ArcLine.Builder()
-                .setLength(DimensionBuilders.degrees(deg)).setThickness(DimensionBuilders.dp(8))
+                .setLength(DimensionBuilders.degrees(deg)).setThickness(DimensionBuilders.dp(dp))
                 .setColor(ColorBuilders.argb(color)).build();
     }
-    static LayoutElementBuilders.ArcSpacer gap(float deg) {
+    static LayoutElementBuilders.ArcSpacer gap(float deg, int dp) {
         return new LayoutElementBuilders.ArcSpacer.Builder()
-                .setLength(DimensionBuilders.degrees(deg)).setThickness(DimensionBuilders.dp(8)).build();
+                .setLength(DimensionBuilders.degrees(deg)).setThickness(DimensionBuilders.dp(dp)).build();
     }
     static LayoutElementBuilders.Spacer space(int dp) {
         return new LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(dp)).build();

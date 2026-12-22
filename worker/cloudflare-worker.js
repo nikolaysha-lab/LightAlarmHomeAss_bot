@@ -1188,6 +1188,7 @@ async function widgetData(env) {
       out.rows.push(f ? { a: Math.round((f[0] - mid) / 60), e: f[1] ? Math.round((f[1] - mid) / 60) : null, state: "done" } : { a, e, state: "skipped" });
     } else out.rows.push({ a, e, state: "next", in: Math.round(A - now) });
   }
+  if (W > 30) out.w = Math.round(W); // расход (или заряд) сейчас, Вт — для плитки на часах
   out.offSchedule = on === false && !out.rows.some(r => r.state === "now");
   const tom = Object.keys(days).filter(x => x > today).sort()[0];
   if (tom && days[tom].length) { out.tomorrow = { a: days[tom][0][0], e: days[tom][0][1] }; out.tom = days[tom].map(([a, e]) => ({ a, e })); }
