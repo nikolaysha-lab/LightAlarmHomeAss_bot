@@ -233,14 +233,14 @@ public class SvetWidget extends AppWidgetProvider {
             if (k >= n || i >= cap) { v.setViewVisibility(ROW[i], View.GONE); continue; }
             JSONObject r = rows.getJSONObject(k); String state = r.optString("state");
             v.setViewVisibility(ROW[i], View.VISIBLE);
-            SpannableString t = new SpannableString(span(r));
+            SpannableString t = new SpannableString(span(r) + (state.equals("done") ? "  ✓" : "")); // прошедшее — галочка рядом со временем
             boolean past = state.equals("done") || state.equals("skipped");
             if (state.equals("skipped")) t.setSpan(new StrikethroughSpan(), 0, t.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             v.setTextViewText(ROW_T[i], t);
             v.setTextColor(ROW_T[i], past ? dim : ink);
-            v.setTextViewText(ROW_S[i], state.equals("done") ? "✓" : state.equals("now") ? "сейчас" : state.equals("next") ? "через " + dur(r.optLong("in") - (now - dnow)) : "");
+            v.setTextViewText(ROW_S[i], state.equals("now") ? "сейчас" : state.equals("next") ? "через " + dur(r.optLong("in") - (now - dnow)) : "");
             v.setTextColor(ROW_S[i], past ? dim : soft);
-            v.setViewVisibility(ROW_S[i], state.equals("skipped") ? View.GONE : View.VISIBLE);
+            v.setViewVisibility(ROW_S[i], past ? View.GONE : View.VISIBLE);
             v.setInt(ROW[i], "setBackgroundResource", state.equals("now") ? (dark ? R.drawable.now_bg_dark : R.drawable.now_bg) : R.drawable.none_bg);
         }
         boolean empty = n == 0;
