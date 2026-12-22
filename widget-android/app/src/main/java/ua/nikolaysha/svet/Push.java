@@ -210,6 +210,19 @@ final class Push {
             nb.setStyle(new Notification.BigTextStyle().bigText(body));
         }
         nb.extend(wear); // отдаём уведомление на часы
+        // на часах стоит свой «Светлячок» — он покажет событие сам, телефонное туда не дублируем
+        if (!"update".equals(type)) {
+            if (p(c).getBoolean("watchApp", false)) nb.setLocalOnly(true);
+            String h2 = head(title);
+            java.util.Map<String, String> w = new java.util.HashMap<>();
+            w.put("type", type); w.put("title", ("on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);
+            w.put("w_head", h2); w.put("c_soc", soc);
+            w.put("w_note", card ? note.replaceAll(" · .*$", "") : (body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body));
+            w.put("w_next", watchText("", r1, ""));
+            w.put("w_was", right);
+            w.put("w_text", card ? watchText(note, r1, right) : body);
+            Watch.send(c, new org.json.JSONObject(w).toString());
+        }
         Notification n = nb
                 .setAutoCancel(true)
                 .setCategory("schedule".equals(type) ? Notification.CATEGORY_EVENT : Notification.CATEGORY_STATUS)

@@ -1,0 +1,26 @@
+plugins { id "com.android.application" }
+// Приложение для часов. Тот же applicationId и та же подпись, что у «Светлячка» на телефоне:
+// иначе Android не даст телефону и часам обмениваться сообщениями (Wearable Data Layer).
+android {
+    namespace "ua.nikolaysha.svet"
+    compileSdk 34
+    defaultConfig {
+        applicationId "ua.nikolaysha.svet"
+        minSdk 30
+        targetSdk 34
+        versionCode System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 1
+        versionName "w1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+    }
+    signingConfigs {
+        release {
+            storeFile file("../../widget-android/app/svet.keystore")
+            storePassword "svetdoma"
+            keyAlias "svet"
+            keyPassword "svetdoma"
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+}
+dependencies {
+    implementation "com.google.android.gms:play-services-wearable:18.2.0"
+}

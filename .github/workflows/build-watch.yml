@@ -1,0 +1,30 @@
+name: Build watch APK
+on:
+  push:
+    paths: ["watch-android/**", ".github/workflows/build-watch.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Build
+        working-directory: watch-android
+        run: gradle --no-daemon assembleRelease
+      - name: Rename
+        run: cp watch-android/app/build/outputs/apk/release/app-release.apk svet-watch.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: svet-watch, path: svet-watch.apk }
+      # ставится на часы через Wearload; не «последний релиз» — ссылка на svet-doma.apk не должна меняться
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: watch-v${{ github.run_number }}
+          name: "«Светлячок» для часов v${{ github.run_number }}"
+          files: svet-watch.apk
+          make_latest: false

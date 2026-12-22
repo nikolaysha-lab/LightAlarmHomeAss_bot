@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- по этой метке телефон находит часы, где стоит «Светлячок» -->
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>svet_watch</item>
+    </string-array>
+</resources>

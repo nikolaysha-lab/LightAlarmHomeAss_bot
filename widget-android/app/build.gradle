@@ -23,4 +23,6 @@ android {
 dependencies {
     // пуши: мгновенное обновление виджета и уведомления в шторку
     implementation "com.google.firebase:firebase-messaging:24.0.0"
+    // пересылка событий на часы (приложение «Светлячок» для Galaxy Watch)
+    implementation "com.google.android.gms:play-services-wearable:18.2.0"
 }
