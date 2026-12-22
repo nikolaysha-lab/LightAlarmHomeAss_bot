@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- обновление из самого приложения: Android один раз спросит разрешение -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application android:label="Свет дома" android:icon="@drawable/ic_app" android:allowBackup="true">
+    <application android:label="Светлячок" android:icon="@drawable/ic_app" android:allowBackup="true">
         <receiver android:name=".SvetWidget" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -17,7 +17,7 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
         <!-- настройки вида: из списка приложений («Свет дома») и по долгому нажатию на виджет -->
-        <activity android:name=".SettingsActivity" android:exported="true" android:label="Свет дома" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".SettingsActivity" android:exported="true" android:label="Светлячок" android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
@@ -27,6 +27,7 @@
             </intent-filter>
         </activity>
         <receiver android:name=".Update$Result" android:exported="false" />
+        <receiver android:name=".Push$Act" android:exported="false" />
         <!-- пуши от бота: мгновенный виджет и уведомления в шторку -->
         <service android:name=".PushService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>

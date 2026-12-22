@@ -231,6 +231,7 @@ public class SettingsActivity extends Activity {
         pushInfo.setText("Уведомления: " + (ok ? "разрешены" : "выключены — нажми кнопку ниже")
                 + "\nТелефон в боте: " + (reg == 0 ? "ещё не зарегистрирован" : "да, с " + f.format(new java.util.Date(reg)))
                 + "\nПоследний пуш: " + (last == 0 ? "ещё не было" : f.format(new java.util.Date(last)))
+                + (Push.quiet(this) ? "\nТихо до утра: включено (до 07:00)" : "")
                 + (err.isEmpty() ? "" : "\nОшибка: " + err));
         allow.setVisibility(ok ? View.GONE : View.VISIBLE);
         if (!ok && Build.VERSION.SDK_INT >= 33 && Push.p(this).getBoolean("asked", false)

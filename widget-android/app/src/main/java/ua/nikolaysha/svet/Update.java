@@ -62,7 +62,7 @@ final class Update {
     /** Скачать и установить. Первый раз Android попросит разрешить установку из «Свет дома» — потом не спросит. */
     static void install(Activity a, Runnable onState) {
         if (!a.getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(a, "Разреши «Свет дома» устанавливать обновления и вернись назад", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, "Разреши «Светлячок» устанавливать обновления и вернись назад", Toast.LENGTH_LONG).show();
             a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
             p(a).edit().putBoolean("resume", true).apply(); // после возврата продолжим сами
             return;

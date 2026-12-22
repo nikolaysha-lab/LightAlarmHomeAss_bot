@@ -30,24 +30,56 @@ final class Push {
 
     static final String URL_REG = "https://power-watch.nikolaysha.workers.dev/push/register";
 
-    /** тип пуша → канал. Звук, вибрацию и важность каждого канала человек меняет в настройках Android */
+    /** тип пуша → канал. Звук, вибрацию и важность каждого канала человек меняет в настройках Android.
+     *  Важность 4 — всплывает поверх экрана, 3 — тихо в шторку. Каналы v2: важность старых уже не поменять. */
     static final String[][] CHANNELS = {
-            // id, название, описание, важность
-            {"off", "🔴 Свет пропал", "Заряд батареи, на сколько хватит, когда включат по графику", "4"},
-            {"on", "🟢 Свет дали", "Сколько не было света, следующее отключение", "3"},
-            {"battery", "🟠 Батарея садится", "Когда света нет долго и заряд падает", "4"},
-            {"schedule", "📅 График ДТЭК", "Появился график на завтра, график изменился", "3"},
-            {"update", "📲 Новая версия приложения", "Нажми — скачается и установится поверх", "2"},
+            // id, название, описание, важность, цвет (полоса, подсветка краёв экрана)
+            {"v2_off", "🔴 Свет пропал", "Всплывает. Заряд, на сколько хватит, когда включат", "4", "FF5A5F"},
+            {"v2_on", "🟢 Свет дали", "Всплывает. Сколько не было света, следующее отключение", "4", "3ECF7A"},
+            {"v2_critical", "‼️ Инвертор вот-вот отключится", "Всплывает. Заряд почти на нуле", "4", "FF3B30"},
+            {"v2_battery", "🟠 Батарея садится", "Тихо в шторку. Заряд падает, света нет долго", "3", "FFB547"},
+            {"v2_schedule", "📅 График ДТЭК", "Тихо в шторку. Новый график, изменения, экстренные", "3", "4AA3FF"},
+            {"update", "📲 Новая версия приложения", "Нажми — скачается и установится поверх", "2", "4AA3FF"},
     };
+    static final String[] OLD = {"off", "on", "battery", "schedule"};
+
+    static String[] row(String type) {
+        String id = "update".equals(type) ? "update" : "v2_" + type;
+        for (String[] r : CHANNELS) if (r[0].equals(id)) return r;
+        return CHANNELS[4];
+    }
+    static int color(String type) { return 0xFF000000 | Integer.parseInt(row(type)[4], 16); }
+
+    /** «Тихо до утра»: до 07:00 уведомления не показываем (кроме «инвертор вот-вот отключится»), виджет обновляется */
+    static boolean quiet(Context c) { return System.currentTimeMillis() < p(c).getLong("quiet", 0); }
+    static long nextMorning() {
+        java.util.Calendar k = java.util.Calendar.getInstance();
+        if (k.get(java.util.Calendar.HOUR_OF_DAY) >= 7) k.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        k.set(java.util.Calendar.HOUR_OF_DAY, 7); k.set(java.util.Calendar.MINUTE, 0); k.set(java.util.Calendar.SECOND, 0);
+        return k.getTimeInMillis();
+    }
+
+    /** Кнопки под уведомлением */
+    public static class Act extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context c, android.content.Intent i) {
+            if ("quiet".equals(i.getAction())) {
+                p(c).edit().putLong("quiet", nextMorning()).apply();
+                NotificationManager nm = c.getSystemService(NotificationManager.class);
+                if (nm != null) nm.cancel(i.getIntExtra("id", 0));
+            }
+        }
+    }
 
     static SharedPreferences p(Context c) { return c.getSharedPreferences("push", 0); }
 
     static void channels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
+        for (String old : OLD) nm.deleteNotificationChannel(old); // каналы первой версии
         for (String[] ch : CHANNELS) {
             NotificationChannel n = new NotificationChannel(ch[0], ch[1], Integer.parseInt(ch[3]));
             n.setDescription(ch[2]);
+            n.enableLights(true); n.setLightColor(0xFF000000 | Integer.parseInt(ch[4], 16)); // цвет подсветки краёв / индикатора
             nm.createNotificationChannel(n); // повторный вызов не сбрасывает то, что человек настроил сам
         }
     }
@@ -82,16 +114,26 @@ final class Push {
         channels(c);
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
-        int color = "off".equals(type) ? 0xFFFF5A5F : "on".equals(type) ? 0xFF3ECF7A : "battery".equals(type) ? 0xFFFFB547 : 0xFF4AA3FF;
+        int color = color(type);
+        int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) || "critical".equals(type) ? 2 : 3;
         PendingIntent open = SvetWidget.link(c, "schedule".equals(type) ? SvetWidget.OPEN_DTEK : SvetWidget.OPEN_APP, 20);
-        Notification.Builder nb = new Notification.Builder(c, type)
+        Notification.Builder nb = new Notification.Builder(c, row(type)[0])
                 .setSmallIcon(R.drawable.ic_notif)
                 .setColor(color)
                 .setContentTitle(title)
                 .setContentText(body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body)
                 .setContentIntent(open);
         String soc = g(d, "c_soc"), note = g(d, "c_note"), right = g(d, "c_right"), r1 = g(d, "c_r1");
-        boolean card = ("off".equals(type) || "on".equals(type) || "battery".equals(type)) && !(soc.isEmpty() && right.isEmpty());
+        boolean power = "off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type);
+        boolean card = power && !(soc.isEmpty() && right.isEmpty());
+        if (power) { // кнопки: график, батарея, тихо до утра
+            android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(c, R.drawable.ic_notif);
+            nb.addAction(new Notification.Action.Builder(ic, "График", SvetWidget.link(c, SvetWidget.OPEN_DTEK, 21)).build());
+            nb.addAction(new Notification.Action.Builder(ic, "Батарея", SvetWidget.link(c, SvetWidget.OPEN_APP, 22)).build());
+            android.content.Intent q = new android.content.Intent(c, Act.class).setAction("quiet").putExtra("id", id);
+            nb.addAction(new Notification.Action.Builder(ic, "Тихо до утра",
+                    PendingIntent.getBroadcast(c, 23 + id, q, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        }
         if (card) {
             // карточка как у виджета; свёрнуто — одна строка: «Свет пропал · 100% · хватит до 02:05»
             String h = head(title);
@@ -132,7 +174,6 @@ final class Push {
                 .setCategory("schedule".equals(type) ? Notification.CATEGORY_EVENT : Notification.CATEGORY_STATUS)
                 .build();
         // свет: одно уведомление на оба события (новое заменяет старое); батарея и график — свои
-        int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) ? 2 : 3;
         nm.notify(id, n);
     }
 
