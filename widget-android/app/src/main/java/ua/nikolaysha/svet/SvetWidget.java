@@ -136,7 +136,10 @@ public class SvetWidget extends AppWidgetProvider {
     }
 
     static PendingIntent link(Context c, String url, int code) {
-        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // экраны теперь внутри «Светлячка»; Telegram-ссылки остаются для всего прочего
+        Intent i = OPEN_APP.equals(url) || OPEN_DTEK.equals(url)
+                ? new Intent(c, AppActivity.class).putExtra("go", OPEN_DTEK.equals(url) ? "dtek" : "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                : new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 

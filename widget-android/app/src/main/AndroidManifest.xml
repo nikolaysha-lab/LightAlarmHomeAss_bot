@@ -21,6 +21,10 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
+        </activity>
+        <!-- главный экран: экраны мини-приложения без Telegram; виджет и уведомления открывают его -->
+        <activity android:name=".AppActivity" android:exported="true" android:label="Светлячок" android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Material.NoActionBar" android:configChanges="orientation|screenSize|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
