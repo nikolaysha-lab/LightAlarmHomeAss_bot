@@ -206,6 +206,35 @@ final class Push {
             String dot = "on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "🔴 ";
             nb.setContentTitle(dot + h).setContentText(watchText(note, r1, right));
             // кольцо справа убрано: на телефоне дублировало заряд из карточки
+        } else if ("schedule".equals(type)) {
+            // карточка графика в том же стиле: строки «🔴 08:00 – 10:30 · 2,5 ч» → крупный список, «было: …» — мелко
+            String h = head(title), sub = "", was = "";
+            StringBuilder list = new StringBuilder(), shortL = new StringBuilder();
+            for (String ln : body.split("\n")) {
+                String t = ln.trim(); if (t.isEmpty()) continue;
+                boolean slot = !Character.isLetterOrDigit(t.codePointAt(0)) && t.matches(".*\\d{1,2}:\\d{2}.*");
+                if (slot) {
+                    String x = t.replaceAll("^[^\\p{L}\\p{N}]+", "").trim();
+                    list.append(list.length() > 0 ? "\n" : "").append(x);
+                    String tm = x.replaceAll(" · .*$", "").replace(" – ", "–");
+                    shortL.append(shortL.length() > 0 ? ", " : "").append(tm);
+                } else if (t.startsWith("было")) was = t;
+                else sub = sub.isEmpty() ? t : sub + "\n" + t;
+            }
+            RemoteViews small = new RemoteViews(c.getPackageName(), R.layout.notif_small);
+            small.setTextViewText(R.id.n_line, h + (shortL.length() > 0 ? " · " + shortL : sub.isEmpty() ? "" : " · " + sub.split("\n")[0]));
+            RemoteViews big = new RemoteViews(c.getPackageName(), R.layout.notif_sched);
+            big.setInt(R.id.s_stripe, "setBackgroundColor", color);
+            big.setTextViewText(R.id.s_head, h);
+            big.setTextColor(R.id.s_head, color);
+            big.setTextViewText(R.id.s_sub, sub);
+            big.setViewVisibility(R.id.s_sub, sub.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            big.setTextViewText(R.id.s_list, list);
+            big.setViewVisibility(R.id.s_list, list.length() == 0 ? android.view.View.GONE : android.view.View.VISIBLE);
+            big.setTextViewText(R.id.s_was, was);
+            big.setViewVisibility(R.id.s_was, was.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
+            nb.setContentTitle("📅 " + h).setContentText(shortL.length() > 0 ? shortL.toString() : sub);
         } else {
             nb.setStyle(new Notification.BigTextStyle().bigText(body));
         }

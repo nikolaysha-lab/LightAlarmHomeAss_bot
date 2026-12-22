@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- карточка графика ДТЭК: синяя полоса, заголовок, день и сколько без света, отключения крупно, «было» мелко -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:paddingTop="4dp" android:paddingBottom="6dp">
+    <ImageView android:id="@+id/s_stripe" android:layout_width="4dp" android:layout_height="match_parent"
+        android:layout_marginEnd="12dp" android:background="#FF4AA3FF" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:id="@+id/s_head" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:textSize="16sp" android:textStyle="bold" />
+        <TextView android:id="@+id/s_sub" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" android:maxLines="6"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="14sp" />
+        <TextView android:id="@+id/s_list" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:lineSpacingExtra="2dp"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" android:textSize="20sp" />
+        <TextView android:id="@+id/s_was" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:maxLines="2"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>
