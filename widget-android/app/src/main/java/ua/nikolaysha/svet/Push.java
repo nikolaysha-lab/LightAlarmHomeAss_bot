@@ -188,7 +188,7 @@ final class Push {
             big.setInt(R.id.n_stripe, "setBackgroundColor", color);
             big.setTextViewText(R.id.n_head, h);
             big.setTextColor(R.id.n_head, color);
-            big.setTextViewText(R.id.n_right, right);
+            big.setTextViewText(R.id.n_right, ""); // «свет был …» не влезало рядом с заголовком — теперь внизу
             if (soc.isEmpty()) {
                 big.setViewVisibility(R.id.n_battrow, android.view.View.GONE);
                 big.setViewVisibility(R.id.n_bar, android.view.View.GONE);
@@ -198,13 +198,14 @@ final class Push {
                 int pct = 0; try { pct = Integer.parseInt(soc); } catch (Exception ignored) {}
                 big.setImageViewBitmap(R.id.n_bar, bar(pct, color));
             }
-            big.setTextViewText(R.id.n_r1, r1);
-            big.setViewVisibility(R.id.n_r1, r1.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            String bottom = right.isEmpty() ? r1 : r1.isEmpty() ? right : right + "\n" + r1; // «свет был 4 ч 20 мин» и строка графика
+            big.setTextViewText(R.id.n_r1, bottom);
+            big.setViewVisibility(R.id.n_r1, bottom.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
             nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
             // часы (Galaxy Watch) карточку не показывают: им кольцо заряда картинкой, заголовок с цветной точкой и две короткие строки
             String dot = "on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "🔴 ";
             nb.setContentTitle(dot + h).setContentText(watchText(note, r1, right));
-            if (!soc.isEmpty()) { int pc = 0; try { pc = Integer.parseInt(soc); } catch (Exception ignored) {} nb.setLargeIcon(ring(pc, color)); }
+            // кольцо справа убрано: на телефоне дублировало заряд из карточки
         } else {
             nb.setStyle(new Notification.BigTextStyle().bigText(body));
         }
