@@ -589,6 +589,22 @@ async function pushSend(env, type, title, body, card) {
     if (dead) await env.STATE.put("fcm", JSON.stringify(reg));
   } catch (e) { console.log("push: " + e.message); }
 }
+// проверка: настоящий пуш только на телефоны «Лифт» (по ключу платы), ответ — что сказал Firebase
+async function pushTest(request, env) {
+  if (request.headers.get("X-Key") !== await bmsKey(env)) return new Response("forbidden", { status: 403 });
+  const type = new URL(request.url).searchParams.get("type") || "soon";
+  const reg = (await env.STATE.get("fcm", "json")) || { tokens: {} };
+  const out = { all: Object.keys(reg.tokens).length, lift: [] };
+  const a = await fcmAccess(env);
+  for (const [token, t] of Object.entries(reg.tokens)) {
+    if (!t.lift) continue;
+    const r = await fetch(`https://fcm.googleapis.com/v1/projects/${a.pid}/messages:send`, { method: "POST",
+      headers: { Authorization: "Bearer " + a.t, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: { token, data: { type, title: "", body: "", ts: String(nowSec()) }, android: { priority: "HIGH", ttl: "600s" } } }) });
+    out.lift.push({ name: t.name, at: t.at, status: r.status, resp: (await r.text()).slice(0, 200) });
+  }
+  return new Response(JSON.stringify(out, null, 1), { headers: { "Content-Type": "application/json" } });
+}
 // телефон сообщает свой токен (при установке и когда Firebase его меняет). Данные в пушах те же, что открыто отдаёт /widget
 async function pushRegister(request, env) {
   let b; try { b = await request.json(); } catch (e) { return new Response("bad json", { status: 400 }); }
@@ -1362,6 +1378,7 @@ export default {
     if (request.method === "GET" && url.pathname === "/fw/md5") return fwServe(request, env, "md5");
     if (url.pathname === "/app" || url.pathname.startsWith("/app/")) return handleApp(request, env, url.pathname);
     if (request.method === "POST" && url.pathname === "/push/register") return pushRegister(request, env);
+    if (request.method === "POST" && url.pathname === "/push/test") return pushTest(request, env);
     if (request.method === "GET" && url.pathname === "/widget") return new Response(JSON.stringify(await widgetData(env)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     return new Response("power-watch worker работает", { headers: { "content-type": "text/plain; charset=utf-8" } });
   },

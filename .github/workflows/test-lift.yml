@@ -1,0 +1,13 @@
+name: Test lift push
+on:
+  workflow_dispatch:
+    inputs:
+      type: { description: "soon / off / on", default: "soon" }
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send
+        env:
+          BMS_KEY: ${{ secrets.BMS_KEY }}
+        run: curl -s -X POST -H "X-Key: $BMS_KEY" "https://power-watch.nikolaysha.workers.dev/push/test?type=${{ inputs.type }}" | sed -E 's/"resp": "(.{0,120}).*/"resp": "\1/'
