@@ -17,6 +17,7 @@ import com.google.android.gms.wearable.Wearable;
 /** QR на часах: белый экран, максимальная яркость, код вписан в круг. Нажатие — закрыть. */
 public class QrWatchActivity extends Activity {
     ImageView iv;
+    int side;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -29,7 +30,8 @@ public class QrWatchActivity extends Activity {
         iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setContentDescription("QR-код");
-        int side = (int) (getResources().getDisplayMetrics().widthPixels * 0.70f); // квадрат, вписанный в круглый экран
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        side = (int) (Math.min(dm.widthPixels, dm.heightPixels) * 0.705f); // самый большой квадрат, который влезает в круг
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(side, side);
         p.gravity = android.view.Gravity.CENTER;
         root.addView(iv, p);
@@ -53,23 +55,32 @@ public class QrWatchActivity extends Activity {
         String t = getSharedPreferences("qr", 0).getString("text", "");
         if (t != null && !t.isEmpty()) {
             try {
-                BitmapDrawable d = new BitmapDrawable(getResources(), plain(t, 400));
+                BitmapDrawable d = new BitmapDrawable(getResources(), plain(t, side));
                 d.setFilterBitmap(false); // края модулей резкие
                 iv.setImageDrawable(d);
+                iv.setLayoutParams(sized(side));
                 return;
             } catch (Exception ignored) {}
         }
-        iv.setImageResource(R.drawable.qr); // встроенный код
+        // встроенный код нарисован с белым полем 3 модуля из 27 — растягиваем так, чтобы сам код занял весь квадрат
+        iv.setImageResource(R.drawable.qr);
+        iv.setLayoutParams(sized(side * 27 / 21));
     }
 
-    /** Чёткий QR: чёрные квадраты на белом, поле 2 модуля */
+    FrameLayout.LayoutParams sized(int px) {
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(px, px);
+        p.gravity = android.view.Gravity.CENTER;
+        return p;
+    }
+
+    /** Чёткий QR без рамки: белое поле вокруг даёт сам белый экран. Модуль — целое число пикселей. */
     static Bitmap plain(String text, int size) throws Exception {
         boolean[][] m = QrCore.matrix(text);
-        int n = m.length, u = Math.max(1, size / (n + 4)), s = u * (n + 4);
-        Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
-        bmp.eraseColor(Color.WHITE);
+        int n = m.length, u = Math.max(1, size / n), s = u * n;
+        int[] px = new int[s * s];
+        java.util.Arrays.fill(px, Color.WHITE);
         for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
-            if (m[y][x]) for (int dy = 0; dy < u; dy++) for (int dx = 0; dx < u; dx++) bmp.setPixel((x + 2) * u + dx, (y + 2) * u + dy, Color.BLACK);
-        return bmp;
+            if (m[y][x]) for (int dy = 0; dy < u; dy++) java.util.Arrays.fill(px, (y * u + dy) * s + x * u, (y * u + dy) * s + x * u + u, Color.BLACK);
+        return Bitmap.createBitmap(px, s, s, Bitmap.Config.ARGB_8888);
     }
 }
