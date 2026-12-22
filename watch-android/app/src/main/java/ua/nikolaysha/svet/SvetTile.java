@@ -119,12 +119,20 @@ public class SvetTile extends TileService {
             if (nxt == null && r.optString("state").equals("next")) nxt = r;
         }
         JSONObject dtek = d.optJSONObject("dtek");
+        // аварийные или экстренные от ДТЭК: график не действует — вместо него «до ~01:30» или «время не сообщили»
+        boolean dk = known && !on && dtek != null;
+        String du = dk ? hhmm(dtek.optString("until", null)) : null;
 
         // ---- внешнее кольцо: сутки (0 ч сверху), отключения по графику, белая точка — сейчас ----
         LayoutElementBuilders.Arc.Builder day = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
         float pos = 0;
-        for (int i = 0; i < rows.length(); i++) {
+        if (dk && du != null) { // жёлтый отрезок от «сейчас» до обещанного времени
+            String[] x = du.split(":"); int e = Integer.parseInt(x[0]) * 60 + Integer.parseInt(x[1]); if (e <= nowMin) e += 1440;
+            day.addContent(gap(Math.max(0.5f, nowMin / 4f), 5)).addContent(flat(Math.min(359, (e - nowMin) / 4f), AMBER, 5));
+            pos = 1;
+        }
+        for (int i = 0; i < rows.length() && !dk; i++) {
             JSONObject r = rows.optJSONObject(i); if (r == null) continue;
             String st = r.optString("state");
             float s0 = Math.max(pos, r.optInt("a") / 4f), s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
@@ -190,10 +198,8 @@ public class SvetTile extends TileService {
 
         // ---- плашка: подпись над ней и отключения сегодня; тап — развернуть график ----
         String pl = "сегодня"; int plc = GREY;
-        if (known && !on && cur == null) {
-            if (dtek != null) { pl = dtek.optString("kind", "авария"); plc = AMBER; }
-            else { pl = "вне графика"; plc = RED; }
-        }
+        if (dk) { pl = "авария".equals(dtek.optString("kind")) ? "аварийные" : "экстренные"; plc = AMBER; }
+        else if (known && !on && cur == null) { pl = "вне графика"; plc = RED; }
         LayoutElementBuilders.Row.Builder slots = new LayoutElementBuilders.Row.Builder();
         java.util.List<JSONObject> up = new java.util.ArrayList<>(), past = new java.util.ArrayList<>();
         for (int i = 0; i < rows.length(); i++) { JSONObject r = rows.optJSONObject(i); if (r == null) continue;
@@ -204,6 +210,7 @@ public class SvetTile extends TileService {
         for (int i = past.size() - 1; i >= 0 && room > 0; i--, room--) pick.add(0, past.get(i));
         while (pick.size() > (longOne ? 2 : 3)) pick.remove(pick.size() - 1);
         int shown = 0;
+        if (dk) { slots.addContent(text(du != null ? "до ~" + du : "время не сообщили", 12, du != null ? AMBER : WHITE, true)); shown = 1; pick.clear(); }
         for (JSONObject r : pick) {
             String st = r.optString("state"); boolean done = !(st.equals("now") || st.equals("next"));
             int a0 = r.optInt("a"), e0 = r.isNull("e") ? nowMin : r.optInt("e");
@@ -255,8 +262,9 @@ public class SvetTile extends TileService {
             String l2, v2; int c2 = BLUE;
             if (known && !on) {
                 l2 = "включат";
-                if (cur != null) v2 = hm(cur.optInt("e"));
-                else if (dtek != null && hhmm(dtek.optString("until", null)) != null) { v2 = "~" + hhmm(dtek.optString("until")); c2 = AMBER; }
+                if (dk && du != null) { v2 = "~" + du; c2 = AMBER; }
+                else if (dk) { v2 = "?"; c2 = RED; }
+                else if (cur != null) v2 = hm(cur.optInt("e"));
                 else { v2 = "?"; c2 = RED; }
             } else if (nxt != null) { l2 = "отключат"; v2 = hm(nxt.optInt("a")); }
             else if (tom != null && tom.length() > 0) { l2 = "завтра"; v2 = hm(tom.optJSONObject(0).optInt("a")); }

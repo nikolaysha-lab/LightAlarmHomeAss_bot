@@ -85,7 +85,13 @@ public class AlertActivity extends Activity {
             p.setColor(0xFF2A2A2A); cv.drawArc(o, 0, 360, false, p);
             String head = d.optString("w_head");
             String lines = d.optString("w_lines");
-            if (soc < 0 && !lines.isEmpty()) { schedule(cv, o, head, lines, col); return; }
+            if ("schedule".equals(type)) { schedule(cv, o, sw, head, lines); return; }
+            String until = d.optString("w_until");
+            if ("off".equals(type) && !until.isEmpty()) { // аварийные по адресу
+                String why = head.replaceFirst("^ДТЭК:\\s*", "");
+                dtek(cv, o, sw, "Аварийные отключения", why.contains("новое время") ? "ДТЭК сообщил время" : why, "?".equals(until) ? "" : until);
+                return;
+            }
             // кольцо — заряд батареи, засечки на 50, 20 и 10 %
             if (soc > 0) { p.setColor(col); cv.drawArc(o, -90, 3.6f * Math.min(100, soc), false, p); }
             p.setStrokeCap(Paint.Cap.BUTT); p.setStrokeWidth(w * 0.012f); p.setColor(0xFF000000);
@@ -115,9 +121,70 @@ public class AlertActivity extends Activity {
             return x.getTimeInMillis();
         }
 
-        /** график ДТЭК: кольцо — сутки (0 ч сверху), отключения закрашены, бледным — как было до изменения */
-        void schedule(Canvas cv, RectF o, String head, String lines, int col) {
+        static final int AMBER = 0xFFFFB547, BLUE = 0xFF4AA3FF;
+
+        /** кольцо суток как на плитке: засечка каждый час, подписи 0, 3 … 21 в разрывах */
+        void dayRing(Canvas cv, RectF o, float sw) {
+            float w = getWidth(), cx = w / 2, cy = getHeight() / 2f, r = o.width() / 2;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.BUTT);
+            for (int hh = 0; hh < 24; hh++) {
+                double a = Math.toRadians(-90 + 15 * hh);
+                float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a);
+                if (hh % 3 != 0) {
+                    p.setStyle(Paint.Style.STROKE); p.setColor(0xFF000000); p.setStrokeWidth(w * 0.006f);
+                    cv.drawLine(cx + (r - sw * 0.6f) * c1, cy + (r - sw * 0.6f) * s1, cx + (r + sw * 0.6f) * c1, cy + (r + sw * 0.6f) * s1, p);
+                } else {
+                    p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
+                    cv.drawCircle(cx + r * c1, cy + r * s1, w * (hh > 9 ? 0.03f : 0.025f), p);
+                    String t = String.valueOf(hh);
+                    p.setTextSize(w * 0.04f); p.setTextAlign(Paint.Align.CENTER); p.setColor(hh % 6 == 0 ? 0xFFBDBDBD : 0xFF8A8A8A);
+                    p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                    cv.drawText(t, cx + r * c1, cy + r * s1 + w * 0.014f, p);
+                }
+            }
+            p.setStrokeWidth(sw);
+        }
+
+        /** белая чёрточка «сейчас» на кольце суток */
+        void nowTick(Canvas cv, RectF o, float sw) {
+            float w = getWidth(), cx = w / 2, cy = getHeight() / 2f, r = o.width() / 2;
+            java.util.Calendar k = java.util.Calendar.getInstance();
+            double a = Math.toRadians(-90 + (k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE)) / 4.0);
+            float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.BUTT); p.setColor(0xFFFFFFFF); p.setStrokeWidth(w * 0.012f);
+            cv.drawLine(cx + (r - sw * 0.6f) * c1, cy + (r - sw * 0.6f) * s1, cx + (r + sw * 0.6f) * c1, cy + (r + sw * 0.6f) * s1, p);
+            p.setStrokeWidth(sw);
+        }
+
+        static int nowMin() { java.util.Calendar k = java.util.Calendar.getInstance(); return k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE); }
+        static int toMin(String hm) { String[] x = hm.split(":"); return Integer.parseInt(x[0]) * 60 + Integer.parseInt(x[1]); }
+        static String find(String re, String s) { java.util.regex.Matcher m = java.util.regex.Pattern.compile(re).matcher(s); return m.find() ? m.group(1) : ""; }
+
+        /** экстренные или аварийные от ДТЭК: график не действует — на кольце только жёлтый отрезок до обещанного времени */
+        void dtek(Canvas cv, RectF o, float sw, String title, String reason, String until) {
             float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
+            if (!until.isEmpty()) {
+                int a = nowMin(), e = toMin(until); if (e <= a) e += 1440;
+                p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.BUTT); p.setColor(AMBER);
+                cv.drawArc(o, -90 + a / 4f, (e - a) / 4f, false, p);
+            }
+            dayRing(cv, o, sw); nowTick(cv, o, sw);
+            text(cv, title, cx, cy - h * 0.19f, w * 0.062f, AMBER, true);
+            text(cv, reason, cx, cy - h * 0.1f, w * 0.055f, 0xFF888888, false);
+            if (until.isEmpty()) text(cv, "время не сообщили", cx, cy + h * 0.06f, w * 0.075f, 0xFFFFFFFF, true);
+            else text(cv, "до " + (title.startsWith("Авар") ? "~" : "") + until, cx, cy + h * 0.07f, w * 0.12f, AMBER, true);
+            String bat = d.optString("w_batt");
+            text(cv, bat, cx, cy + h * 0.2f, w * 0.06f, 0xFFBBBBBB, false);
+        }
+
+        /** график ДТЭК: кольцо — сутки (как на плитке), отключения синим, прежнее время бледным */
+        void schedule(Canvas cv, RectF o, float sw, String head, String lines) {
+            float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
+            if (head.toLowerCase(java.util.Locale.ROOT).contains("экстренн")) { // экстренные: график не действует
+                String u = find("до (\\d{1,2}:\\d{2})", head);
+                if (head.contains("отменены")) { /* отмена — обычный текстовый экран ниже */ }
+                else { dtek(cv, o, sw, "Экстренные отключения", "график не действует", u); return; }
+            }
             java.util.List<int[]> now = new java.util.ArrayList<>(), old = new java.util.ArrayList<>();
             String sub = "", rest = "";
             for (String ln : lines.split("\n")) {
@@ -127,46 +194,40 @@ public class AlertActivity extends Activity {
                 else if (!slots(t).isEmpty() && !Character.isLetter(t.charAt(0))) now.addAll(slots(t));
                 else if (sub.isEmpty()) sub = t; else if (rest.isEmpty()) rest = t;
             }
-            head = head.replace("Появился график", "График").replace(" на ", " · ");
-            if (now.isEmpty() && old.isEmpty()) { // экстренные и прочие сообщения ДТЭК без времени — просто текст
-                p.setStyle(Paint.Style.STROKE); p.setColor(col); cv.drawArc(o, 0, 360, false, p);
-                text(cv, head, cx, cy - h * 0.18f, w * 0.068f, col, true);
+            boolean changed = head.contains("изменился");
+            String day = head.contains("завтра") ? "завтра" : head.contains("сегодня") ? "сегодня" : "";
+            if (now.isEmpty() && old.isEmpty() && !sub.contains("свет весь день")) { // прочие сообщения ДТЭК — просто текст
+                dayRing(cv, o, sw);
+                text(cv, head, cx, cy - h * 0.15f, w * 0.062f, BLUE, true);
                 text(cv, sub, cx, cy, w * 0.06f, 0xFFFFFFFF, false);
                 text(cv, rest, cx, cy + h * 0.1f, w * 0.055f, 0xFFBBBBBB, false);
                 return;
             }
-            arcs(cv, o, old, (col & 0x00FFFFFF) | 0x4D000000);
-            arcs(cv, o, now, col);
-            // точка «сейчас», если график на сегодняшний день
+            arcs(cv, o, old, 0x4D4AA3FF);
+            arcs(cv, o, now, BLUE);
+            dayRing(cv, o, sw);
+            // «сейчас» — только если график на сегодня (или вчерашний «на завтра», открытый сегодня)
             java.util.Calendar k = java.util.Calendar.getInstance(), got = java.util.Calendar.getInstance();
             got.setTimeInMillis(at);
             int days = (int) Math.round((day(k) - day(got)) / 86_400_000.0);
-            if (at > 0 && (head.contains("сегодня") && days == 0 || head.contains("завтра") && days == 1)) {
-                double a = Math.toRadians(-90 + (k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE)) / 4.0);
-                float rr = w / 2 - w * 0.045f, px = cx + rr * (float) Math.cos(a), py = cy + rr * (float) Math.sin(a);
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(0xFF000000); cv.drawCircle(px, py, w * 0.042f, p);
-                p.setColor(0xFFFFFFFF); cv.drawCircle(px, py, w * 0.028f, p);
-                if (head.contains("завтра")) head = head.replace("завтра", "сегодня");
-            }
-            float rl = w * 0.355f;
-            String[] hrs = {"0", "6", "12", "18"};
-            for (int i = 0; i < 4; i++) {
-                double a = Math.toRadians(-90 + 90 * i);
-                text(cv, hrs[i], cx + rl * (float) Math.cos(a), cy + rl * (float) Math.sin(a) + w * 0.02f, w * 0.05f, 0xFF666666, false);
-            }
-            text(cv, head, cx, cy - h * 0.15f, w * 0.062f, col, true);
-            float y = cy - h * 0.03f;
+            if (at > 0 && ("сегодня".equals(day) && days == 0 || "завтра".equals(day) && days == 1)) { nowTick(cv, o, sw); day = "сегодня"; }
+            String hrs = find("без света ([\\d,.]+ ?ч)", sub);
+            text(cv, changed ? "График изменился" : "Появился график", cx, cy - h * 0.2f, w * 0.062f, BLUE, true);
+            text(cv, (day + (hrs.isEmpty() ? " · свет весь день" : " · без света " + hrs)).replaceFirst("^ · ", ""), cx, cy - h * 0.12f, w * 0.055f, 0xFF888888, false);
+            float y = cy - h * 0.0f;
             for (int i = 0; i < now.size() && i < 3; i++) {
                 int[] x = now.get(i);
                 text(cv, String.format(java.util.Locale.ROOT, "%02d:%02d–%02d:%02d", x[0] / 60, x[0] % 60, x[1] / 60, x[1] % 60),
-                        cx, y, w * 0.075f, 0xFFFFFFFF, true);
-                y += h * 0.095f;
+                        cx, y, w * (now.size() == 1 ? 0.11f : 0.09f), 0xFFFFFFFF, true);
+                y += h * (now.size() == 1 ? 0.13f : 0.1f);
             }
-            if (now.isEmpty()) { text(cv, "свет весь день", cx, y, w * 0.07f, 0xFFFFFFFF, true); y += h * 0.095f; }
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("без света[^·]*").matcher(sub);
-            String foot = now.size() > 3 ? "ещё " + (now.size() - 3) + " — в телефоне" : m.find() ? m.group().trim() : "";
-            text(cv, foot, cx, y - h * 0.01f, w * 0.05f, 0xFF888888, false);
+            if (now.size() > 3) { text(cv, "ещё " + (now.size() - 3) + " — в телефоне", cx, y, w * 0.05f, 0xFF888888, false); y += h * 0.07f; }
+            for (int i = 0; i < old.size() && i < 2; i++) { // прежнее время — мелко и серым
+                int[] x = old.get(i);
+                text(cv, String.format(java.util.Locale.ROOT, "было %02d:%02d–%02d:%02d", x[0] / 60, x[0] % 60, x[1] / 60, x[1] % 60),
+                        cx, y, w * 0.055f, 0xFF666666, false);
+                y += h * 0.07f;
+            }
         }
     }
 }

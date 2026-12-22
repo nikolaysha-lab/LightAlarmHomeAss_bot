@@ -287,6 +287,9 @@ final class Push {
             java.util.Map<String, String> w = new java.util.HashMap<>();
             w.put("type", type); w.put("title", ("on".equals(type) || "full".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);
             w.put("w_head", h2); w.put("c_soc", soc);
+            String nS = note.replaceAll(" · .*$", "");
+            w.put("w_batt", soc.isEmpty() ? "" : soc + "%" + (nS.isEmpty() ? "" : " · " + nS)); // «85% · хватит до 02:05»
+            w.put("w_until", g(d, "c_until")); // авария по адресу: до скольки обещает ДТЭК ("?" — не сообщили)
             w.put("w_note", card ? note.replaceAll(" · .*$", "") : (body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body));
             w.put("w_next", watchText("", r1, ""));
             w.put("w_was", right);

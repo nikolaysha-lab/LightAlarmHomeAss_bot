@@ -872,7 +872,9 @@ async function dtekCheck(env) {
       const until = attUntil(att);
       const t = msg(["⚠️ <b>ДТЭК: экстренные отключения</b>" + (until ? ` · до ${until}` : "")], quote([esc(att)]), "<i>Пока так — график ДТЭК может не действовать</i>");
       await tgSendAll(env, t, undefined, undefined, "dtek");
-      await pushSend(env, "schedule", "⚠️ ДТЭК: экстренные отключения" + (until ? ` · до ${until}` : ""), att);
+      let card = null; // заряд и «хватит до» — для экрана на часах
+      try { const b = await getBms(env), st = await getState(env); if (b && b.soc != null) { await enrich(env, b, st || {}); card = pushCard({ ...b, fresh: true }, "", null); } } catch (e) {}
+      await pushSend(env, "schedule", "⚠️ ДТЭК: экстренные отключения" + (until ? ` · до ${until}` : ""), att, card);
     } else if (!emergency && prev.emergency) {
       const t = msg(["✅ <b>ДТЭК: экстренные отключения отменены</b>"], "Снова действует обычный график");
       await tgSendAll(env, t, NIGHT_SILENT, undefined, "dtek");
