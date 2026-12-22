@@ -34,7 +34,7 @@ public class SvetTile extends TileService {
     static final String RES = "2";
     /** масштаб под экран: всё рассчитано на Galaxy Watch6 44 мм; меньшие часы — пропорционально меньше */
     static float K = 1f;
-    static final float BASE_DP = 240f;
+    static final float BASE_DP = 221f; // подобрано по фото с Watch6 44 мм: так плитка совпадает с макетом
     static DimensionBuilders.DpProp dp(float v) { return DimensionBuilders.dp(v * K); }
     static final String URL_DATA = "https://power-watch.nikolaysha.workers.dev/widget";
     static final int GREEN = 0xFF3ECF7A, RED = 0xFFFF5A5F, AMBER = 0xFFFFB547, BLUE = 0xFF4AA3FF, GRAY = 0xFF2A2A2A;
@@ -143,7 +143,16 @@ public class SvetTile extends TileService {
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(arc(360, GRAY, 5)).addContent(day.build()).addContent(dot);
+                .addContent(arc(360, GRAY, 5)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
+        // подписи 0 / 6 / 12 / 18 в разрывах внешнего кольца
+        int[] at = {0, 90, 180, 270};
+        for (int a : at) ring.addContent(new LayoutElementBuilders.Arc.Builder()
+                .setAnchorAngle(DimensionBuilders.degrees(a)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
+                .addContent(blackCap(9, 9)).build());
+        ring.addContent(hourLabel("0", LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER, LayoutElementBuilders.VERTICAL_ALIGN_TOP))
+            .addContent(hourLabel("6", LayoutElementBuilders.HORIZONTAL_ALIGN_END, LayoutElementBuilders.VERTICAL_ALIGN_CENTER))
+            .addContent(hourLabel("12", LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER, LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM))
+            .addContent(hourLabel("18", LayoutElementBuilders.HORIZONTAL_ALIGN_START, LayoutElementBuilders.VERTICAL_ALIGN_CENTER));
 
         if (expanded) { // ---- развёрнутый график: только сутки и список ----
             LayoutElementBuilders.Column.Builder list = col();
@@ -281,6 +290,31 @@ public class SvetTile extends TileService {
         return build(ring.build(), new ModifiersBuilders.Clickable.Builder().setId("open")
                 .setOnClick(new ActionBuilders.LaunchAction.Builder().setAndroidActivity(new ActionBuilders.AndroidActivity.Builder()
                         .setPackageName(c.getPackageName()).setClassName(AlertActivity.class.getName()).build()).build()).build());
+    }
+
+    /** засечки каждый час на внешнем кольце (через 3 ч — толще); на 0/6/12/18 — подписи */
+    static LayoutElementBuilders.Arc hourTicks() {
+        LayoutElementBuilders.Arc.Builder a = new LayoutElementBuilders.Arc.Builder()
+                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
+        float pos = 0;
+        for (int h = 1; h < 24; h++) {
+            if (h % 6 == 0) continue;
+            float w = h % 3 == 0 ? 0.9f : 0.55f, c = h * 15f - w / 2;
+            a.addContent(gap(c - pos, 5)).addContent(blackCap(w, 5));
+            pos = c + w;
+        }
+        return a.build();
+    }
+    static LayoutElementBuilders.ArcLine blackCap(float deg, int thick) {
+        return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
+                .setColor(ColorBuilders.argb(0xFF000000))
+                .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
+    }
+    static LayoutElementBuilders.Box hourLabel(String t, int h, int v) {
+        return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setHorizontalAlignment(h).setVerticalAlignment(v)
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(0)).build())
+                .addContent(text(t, 9, 0xFF9A9A9A, true)).build();
     }
 
     static TileBuilders.Tile build(LayoutElementBuilders.LayoutElement content, ModifiersBuilders.Clickable click) {
