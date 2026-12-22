@@ -79,7 +79,8 @@ public class AlertActivity extends Activity {
             String type = d.optString("type");
             int col = WatchListener.color(type);
             int soc = -1; try { soc = Integer.parseInt(d.optString("c_soc")); } catch (Exception ignored) {}
-            float sw = w * 0.045f, r = w / 2 - sw;
+            float dn = getResources().getDisplayMetrics().density;
+            float sw = 3.5f * dn, r = w / 2 - 4 * dn - sw / 2; // тонкое кольцо 3,5 и отступ от края, как на плитке
             RectF o = new RectF(cx - r, cy - r, cx + r, cy + r);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setStrokeCap(Paint.Cap.ROUND);
             p.setColor(0xFF2A2A2A); cv.drawArc(o, 0, 360, false, p);
@@ -132,7 +133,7 @@ public class AlertActivity extends Activity {
                 float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a);
                 if (hh % 3 != 0) {
                     p.setStyle(Paint.Style.STROKE); p.setColor(0xFF000000); p.setStrokeWidth(w * 0.006f);
-                    cv.drawLine(cx + (r - sw * 0.6f) * c1, cy + (r - sw * 0.6f) * s1, cx + (r + sw * 0.6f) * c1, cy + (r + sw * 0.6f) * s1, p);
+                    cv.drawLine(cx + (r - sw * 0.9f) * c1, cy + (r - sw * 0.9f) * s1, cx + (r + sw * 0.9f) * c1, cy + (r + sw * 0.9f) * s1, p);
                 } else {
                     p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000);
                     cv.drawCircle(cx + r * c1, cy + r * s1, w * (hh > 9 ? 0.03f : 0.025f), p);
@@ -152,7 +153,7 @@ public class AlertActivity extends Activity {
             double a = Math.toRadians(-90 + (k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE)) / 4.0);
             float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a);
             p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.BUTT); p.setColor(0xFFFFFFFF); p.setStrokeWidth(w * 0.012f);
-            cv.drawLine(cx + (r - sw * 0.6f) * c1, cy + (r - sw * 0.6f) * s1, cx + (r + sw * 0.6f) * c1, cy + (r + sw * 0.6f) * s1, p);
+            cv.drawLine(cx + (r - sw * 0.9f) * c1, cy + (r - sw * 0.9f) * s1, cx + (r + sw * 0.9f) * c1, cy + (r + sw * 0.9f) * s1, p);
             p.setStrokeWidth(sw);
         }
 

@@ -34,7 +34,8 @@ public class SvetTile extends TileService {
     static final String RES = "2";
     /** масштаб под экран: всё рассчитано на Galaxy Watch6 44 мм; меньшие часы — пропорционально меньше */
     static float K = 1f;
-    static final float DAY_T = 3.5f; // толщина кольца суток
+    static final float DAY_T = 3.5f; // толщина колец (суток и заряда)
+    static final int DAY_IN = 4;      // отступ кольца суток от края экрана
     static float SW = 227, SH = 227; // размер экрана, dp
     static final float BASE_DP = 221f; // подобрано по фото с Watch6 44 мм: так плитка совпадает с макетом
     static DimensionBuilders.DpProp dp(float v) { return DimensionBuilders.dp(v * K); }
@@ -155,13 +156,16 @@ public class SvetTile extends TileService {
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
-        if (!calm) ring.addContent(arc(360, GRAY, DAY_T)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
-        // подписи через 3 ч (0, 3 … 21) в разрывах внешнего кольца
-        for (int h = 0; h < 24 && !calm; h += 3) {
-            ring.addContent(new LayoutElementBuilders.Arc.Builder()
+        if (!calm) { // кольцо суток чуть отступает от края — чтобы подписи часов не обрезались краем экрана
+            LayoutElementBuilders.Box.Builder dayBox = new LayoutElementBuilders.Box.Builder()
+                    .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                    .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(DAY_IN)).build())
+                    .addContent(arc(360, GRAY, DAY_T)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
+            for (int h = 0; h < 24; h += 3) dayBox.addContent(new LayoutElementBuilders.Arc.Builder()
                     .setAnchorAngle(DimensionBuilders.degrees(h * 15)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
-                    .addContent(blackCap(h > 9 ? 10 : 8, 9)).build());
-            ring.addContent(hourLabel(String.valueOf(h), h * 15, h % 6 == 0));
+                    .addContent(blackCap(h > 9 ? 9 : 7, DAY_T + 2)).build());
+            ring.addContent(dayBox.build());
+            for (int h = 0; h < 24; h += 3) ring.addContent(hourLabel(String.valueOf(h), h * 15, h % 6 == 0));
         }
 
         if (expanded) { // ---- развёрнутый график: только сутки и список ----
@@ -191,7 +195,7 @@ public class SvetTile extends TileService {
                 .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(calm ? 1 : 11)).build())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
-        float th = calm ? 3.5f : 8;
+        float th = DAY_T;
         in.addContent(arc(360, GRAY, th));
         if (soc > 0) in.addContent(arc(3.6f * Math.min(100, soc), col, th));
         if (!full) in.addContent(new LayoutElementBuilders.Arc.Builder()
@@ -330,7 +334,7 @@ public class SvetTile extends TileService {
     }
     /** подпись часа точно на внешнем кольце: позиция считается от размера экрана */
     static LayoutElementBuilders.Box hourLabel(String t, int deg, boolean main) {
-        float cx = SW / 2f, cy = SH / 2f, rr = SW / 2f - DAY_T / 2 * K, a = (float) Math.toRadians(deg - 90);
+        float cx = SW / 2f, cy = SH / 2f, rr = SW / 2f - (DAY_IN + DAY_T / 2) * K, a = (float) Math.toRadians(deg - 90);
         float bw = 18 * K, bh = 13 * K, x = cx + rr * (float) Math.cos(a) - bw / 2, y = cy + rr * (float) Math.sin(a) - bh / 2;
         LayoutElementBuilders.Box cell = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.dp(bw)).setHeight(DimensionBuilders.dp(bh))
