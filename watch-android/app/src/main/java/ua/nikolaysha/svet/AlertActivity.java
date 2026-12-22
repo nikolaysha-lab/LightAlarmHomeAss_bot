@@ -34,7 +34,7 @@ public class AlertActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
             return; // экран не закрываем, пока человек отвечает
         }
-        face.postDelayed(() -> finish(), 30_000); // через 30 с экран гаснет сам, уведомление остаётся
+        face.postDelayed(() -> finish(), 15_000); // через 15 с круг закрывается сам, уведомление остаётся в списке
     }
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); load(); }
@@ -55,7 +55,7 @@ public class AlertActivity extends Activity {
             p.setTypeface(Typeface.create(Typeface.DEFAULT, bold ? Typeface.BOLD : Typeface.NORMAL));
             float R = getWidth() / 2f, dy = Math.abs(y - p.getTextSize() * 0.35f - getHeight() / 2f);
             float max = 2f * (float) Math.sqrt(Math.max(0, R * R - dy * dy)) * 0.8f; // ширина круга на этой высоте
-            while (p.measureText(t) > max && p.getTextSize() > size * 0.6f) p.setTextSize(p.getTextSize() - 1);
+            while (p.measureText(t) > max && p.getTextSize() > size * 0.5f) p.setTextSize(p.getTextSize() - 1);
             cv.drawText(t, x, y, p);
         }
 
@@ -72,7 +72,6 @@ public class AlertActivity extends Activity {
             p.setColor(0xFF2A2A2A); cv.drawArc(o, 0, 360, false, p);
             if (soc > 0) { p.setColor(col); cv.drawArc(o, -90, 3.6f * Math.min(100, soc), false, p); }
             String head = d.optString("w_head");
-            text(cv, "● " + head, cx, cy - h * 0.2f, w * 0.068f, col, true);
             String lines = d.optString("w_lines");
             if (soc < 0 && !lines.isEmpty()) { // график ДТЭК: полное синее кольцо и список отключений
                 p.setStyle(Paint.Style.STROKE); p.setColor(col); cv.drawArc(o, 0, 360, false, p);
@@ -82,6 +81,11 @@ public class AlertActivity extends Activity {
                 for (int i = 0; i < L.length && i < 5; i++) {
                     String t = L[i].replaceAll("^[^\\p{L}\\p{N}]+", "").replace("  ", " ");
                     if (i > 0) t = t.replaceAll(" · .*$", ""); // на часах только время отключения
+                    if (t.startsWith("было")) { // прежний график — мелко и серым, чтобы влез в круг
+                        text(cv, t, cx, y, w * 0.045f, 0xFF888888, false);
+                        y += h * 0.08f;
+                        continue;
+                    }
                     boolean first = i == 0;
                     text(cv, t, cx, y, w * (first ? 0.056f : 0.07f), first ? 0xFFBBBBBB : 0xFFFFFFFF, !first);
                     y += h * (first ? 0.11f : 0.095f);
@@ -89,6 +93,7 @@ public class AlertActivity extends Activity {
                 if (L.length > 5) text(cv, "ещё " + (L.length - 5) + " — в телефоне", cx, y, w * 0.05f, 0xFF888888, false);
                 return;
             }
+            text(cv, "● " + head, cx, cy - h * 0.2f, w * 0.068f, col, true); // заголовок — только здесь, у графика свой
             if (soc >= 0) {
                 text(cv, soc + "%", cx, cy + w * 0.07f, w * 0.22f, 0xFFFFFFFF, true);
                 text(cv, d.optString("w_note"), cx, cy + h * 0.15f, w * 0.06f, 0xFFBBBBBB, false);

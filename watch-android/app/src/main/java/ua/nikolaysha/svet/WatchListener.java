@@ -35,12 +35,15 @@ public class WatchListener extends WearableListenerService {
         NotificationChannel ch = new NotificationChannel("alerts", "Свет и батарея", NotificationManager.IMPORTANCE_HIGH);
         ch.enableVibration(false); // вибрируем сами — у каждого события свой ритм
         nm.createNotificationChannel(ch);
+        nm.createNotificationChannel(new NotificationChannel("log", "Свет и батарея (в списке)", NotificationManager.IMPORTANCE_LOW));
+        boolean screenOn = c.getSystemService(android.os.PowerManager.class).isInteractive();
 
         Intent open = new Intent(c, AlertActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(c, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String title = d.optString("title"), text = d.optString("w_text");
-        // круг на весь экран открывает само уведомление (так часы разрешают); лишняя плашка была телефонная — её больше нет
-        Notification.Builder nb = new Notification.Builder(c, "alerts")
+        // экран выключен — уведомление само открывает круг на весь экран;
+        // включён — круг открываем сразу, а уведомление тихо кладём в список (иначе плашка поверх круга)
+        Notification.Builder nb = new Notification.Builder(c, screenOn ? "log" : "alerts")
                 .setSmallIcon(R.drawable.ic_notif)
                 .setColor(color(type))
                 .setContentTitle(title)
@@ -48,7 +51,7 @@ public class WatchListener extends WearableListenerService {
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_STATUS);
-        nb.setFullScreenIntent(pi, true);
+        if (!screenOn) nb.setFullScreenIntent(pi, true);
         Notification n = nb.build();
         nm.notify("off".equals(type) || "on".equals(type) ? 1 : 2, n);
         Vibrator v = c.getSystemService(Vibrator.class);
