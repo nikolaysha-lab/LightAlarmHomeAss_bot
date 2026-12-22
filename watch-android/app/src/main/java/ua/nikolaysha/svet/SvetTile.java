@@ -31,6 +31,7 @@ import java.util.TimeZone;
 /** Плитка «Светлячка»: свайп от циферблата — заряд кольцом (засечки 50/20/10 %), свет есть/нет, на сколько хватит, когда включат.
  *  Данные — те же, что у виджета на телефоне (/widget); обновляется раз в 10 минут и сразу при каждом событии с телефона. */
 public class SvetTile extends TileService {
+    static final String RES = "2";
     static final String URL_DATA = "https://power-watch.nikolaysha.workers.dev/widget";
     static final int GREEN = 0xFF3ECF7A, RED = 0xFFFF5A5F, AMBER = 0xFFFFB547, BLUE = 0xFF4AA3FF, GRAY = 0xFF2A2A2A;
 
@@ -42,7 +43,8 @@ public class SvetTile extends TileService {
         return CallbackToFutureAdapter.getFuture(done -> {
             new Thread(() -> {
                 JSONObject d = load(this);
-                try { done.set(tile(this, d)); } catch (Exception e) { done.setException(e); }
+                String last = req.getCurrentState().getLastClickableId();
+                try { done.set(tile(this, d, "sched".equals(last))); } catch (Exception e) { done.setException(e); }
             }).start();
             return "svet-tile";
         });
@@ -50,7 +52,12 @@ public class SvetTile extends TileService {
 
     @Override protected ListenableFuture<ResourceBuilders.Resources> onTileResourcesRequest(RequestBuilders.ResourcesRequest req) {
         return CallbackToFutureAdapter.getFuture(done -> {
-            done.set(new ResourceBuilders.Resources.Builder().setVersion("1").build());
+            ResourceBuilders.Resources.Builder r = new ResourceBuilders.Resources.Builder().setVersion(RES);
+            int[] ids = {R.drawable.ic_cloud, R.drawable.ic_chip, R.drawable.ic_batt};
+            String[] names = {"cloud", "chip", "batt"};
+            for (int i = 0; i < 3; i++) r.addIdToImageMapping(names[i], new ResourceBuilders.ImageResource.Builder()
+                    .setAndroidResourceByResId(new ResourceBuilders.AndroidImageResourceByResId.Builder().setResourceId(ids[i]).build()).build());
+            done.set(r.build());
             return "svet-res";
         });
     }
@@ -81,114 +88,212 @@ public class SvetTile extends TileService {
     }
     static String dur(long sec) { sec = Math.max(0, sec); return (sec / 3600) + ":" + String.format(Locale.ROOT, "%02d", sec % 3600 / 60); }
 
-    static TileBuilders.Tile tile(Context c, JSONObject d) {
-        long now = System.currentTimeMillis() / 1000;
-        boolean known = d.has("on") && !d.isNull("on"), on = d.optBoolean("on"), charging = d.optBoolean("charging");
-        int soc = d.isNull("soc") || !d.has("soc") ? -1 : d.optInt("soc");
-        String head = !known ? "Свет: ?" : on ? "Свет есть" : "Нет света" + (d.isNull("since") ? "" : " · " + dur(now - d.optLong("since")));
-        int col = !known ? 0xFF888888 : !on ? (soc >= 0 && soc <= 10 ? RED : soc >= 0 && soc <= 20 ? AMBER : RED) : GREEN;
-        String note = soc < 0 ? "нет данных батареи"
-                : on && soc >= 97 && !charging ? "заряжена"
-                : !d.isNull("until") && d.has("until") ? (charging ? "полная к " : "хватит до ") + clock(d.optLong("until")) : "";
-        String next = "";
-        JSONArray rows = d.optJSONArray("rows");
-        if (rows != null) for (int i = 0; i < rows.length(); i++) {
-            JSONObject r = rows.optJSONObject(i); if (r == null) continue;
-            String st = r.optString("state");
-            if (!on && st.equals("now")) { next = "включат в " + hm(r.optInt("e")); break; }
-            if (on && st.equals("next")) { next = "отключение в " + hm(r.optInt("a")); break; }
-        }
-        if (next.isEmpty() && d.optBoolean("offSchedule")) next = "вне графика";
-        JSONArray tom = d.optJSONArray("tom");
-        if (next.isEmpty() && tom != null && tom.length() > 0) next = "завтра с " + hm(tom.optJSONObject(0).optInt("a"));
+    static final int WHITE = 0xFFFFFFFF, GREY = 0xFF888888, DIM = 0xFF666666, DIM_BLUE = 0xFF2F5F8F, PLAQUE = 0xFF16212C, LINE = 0xFF333333;
 
-        String watts = d.has("w") && !d.isNull("w") && !note.equals("заряжена") ? " · " + d.optInt("w") + " Вт" : "";
-        String tomL = tom != null && tom.length() > 0 && !next.startsWith("завтра") ? "завтра с " + hm(tom.optJSONObject(0).optInt("a")) : "";
+    static String span(int a, int e) { return hh(a) + "–" + hh(e); }
+    static String hh(int m) { m = ((m % 1440) + 1440) % 1440; return m % 60 == 0 ? String.format(Locale.ROOT, "%02d", m / 60) : hm(m); }
+    static String since(long sec) { sec = Math.max(0, sec); long dd = sec / 86400; return (dd > 0 ? dd + " д " : "") + dur(sec % 86400); }
+    static String hhmm(String s) { java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{1,2}:\\d{2}").matcher(s == null ? "" : s); return m.find() ? m.group() : null; }
+
+    static TileBuilders.Tile tile(Context c, JSONObject d, boolean expanded) {
+        long now = System.currentTimeMillis() / 1000;
         java.util.Calendar k = java.util.Calendar.getInstance(TimeZone.getTimeZone("Europe/Kyiv"));
         int nowMin = k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE);
+        boolean known = d.has("on") && !d.isNull("on"), on = d.optBoolean("on"), charging = d.optBoolean("charging");
+        int soc = !d.has("soc") || d.isNull("soc") ? -1 : d.optInt("soc");
+        boolean low = soc >= 0 && soc <= 20, full = known && on && soc >= 97 && !charging;
+        int col = !known ? GREY : low ? RED : on ? GREEN : RED;
+        JSONArray rows = d.optJSONArray("rows"), tom = d.optJSONArray("tom");
+        if (rows == null) rows = new JSONArray();
+        JSONObject cur = null, nxt = null;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject r = rows.optJSONObject(i); if (r == null) continue;
+            if (cur == null && r.optString("state").equals("now")) cur = r;
+            if (nxt == null && r.optString("state").equals("next")) nxt = r;
+        }
+        JSONObject dtek = d.optJSONObject("dtek");
 
-        // внешнее кольцо — сутки (0 ч сверху): отключения по графику ДТЭК, прошедшие бледнее, белая точка — сейчас
+        // ---- внешнее кольцо: сутки (0 ч сверху), отключения по графику, белая точка — сейчас ----
         LayoutElementBuilders.Arc.Builder day = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
-        float cur = 0;
-        if (rows != null) for (int i = 0; i < rows.length(); i++) {
+        float pos = 0;
+        for (int i = 0; i < rows.length(); i++) {
             JSONObject r = rows.optJSONObject(i); if (r == null) continue;
             String st = r.optString("state");
-            float s0 = r.optInt("a") / 4f, s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
-            s0 = Math.max(s0, cur); if (s1 - s0 < 0.5f) continue;
-            if (s0 - cur >= 0.5f) day.addContent(gap(s0 - cur, 5));
-            int sc = st.equals("now") || st.equals("next") ? BLUE : st.equals("done") ? 0xFF2F5F8F : 0xFF24384C;
-            day.addContent(line(s1 - s0, sc, 5));
-            cur = s1;
+            float s0 = Math.max(pos, r.optInt("a") / 4f), s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
+            if (s1 - s0 < 0.5f) continue;
+            if (s0 - pos >= 0.5f) day.addContent(gap(s0 - pos, 5));
+            day.addContent(line(s1 - s0, st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE, 5));
+            pos = s1;
         }
-        if (cur == 0) day.addContent(gap(1, 5)); // пустая дуга не нужна, но и пустой Arc — тоже
+        if (pos == 0) day.addContent(gap(1, 5));
         LayoutElementBuilders.Arc dot = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(Math.max(0.5f, nowMin / 4f - 2), 8)).addContent(line(4, 0xFFFFFFFF, 8)).build();
-
-        // внутреннее кольцо — заряд, засечки на 10/20/50 %
-        LayoutElementBuilders.Box.Builder inner = new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(new ModifiersBuilders.Padding.Builder()
-                        .setAll(DimensionBuilders.dp(11)).build()).build())
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(arc(360, GRAY));
-        if (soc > 0) inner.addContent(arc(3.6f * Math.min(100, soc), col));
-        inner.addContent(new LayoutElementBuilders.Arc.Builder()
-                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(35, 8)).addContent(line(2, 0xFF000000, 8))
-                .addContent(gap(34, 8)).addContent(line(2, 0xFF000000, 8))
-                .addContent(gap(106, 8)).addContent(line(2, 0xFF000000, 8))
-                .build());
-
-        // как главный экран мини-приложения: статус света, крупный заряд, на сколько хватит, график, связь
-        LayoutElementBuilders.Column.Builder mid = new LayoutElementBuilders.Column.Builder()
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .addContent(text("● " + head, 12, col, true))
-                .addContent(text(soc >= 0 ? soc + "%" : "–", 34, 0xFFFFFFFF, true));
-        if (!note.isEmpty()) mid.addContent(text(note + watts, 11, 0xFFBBBBBB, false));
-        if (!next.isEmpty()) mid.addContent(space(3)).addContent(text(next, 12, 0xFFFFFFFF, false));
-        if (!tomL.isEmpty()) mid.addContent(text(tomL, 10, 0xFF888888, false));
-        JSONObject ln = d.optJSONObject("link");
-        if (ln != null) {
-            LayoutElementBuilders.Row.Builder dots = new LayoutElementBuilders.Row.Builder();
-            String[][] L = {{"cloud", "облако"}, {"board", "плата"}, {"bms", "BMS"}};
-            for (int i = 0; i < L.length; i++) {
-                if (i > 0) dots.addContent(new LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(5)).build());
-                dots.addContent(text("●", 9, ln.optBoolean(L[i][0]) ? GREEN : RED, false));
-                dots.addContent(text(" " + L[i][1], 9, 0xFF888888, false));
-            }
-            mid.addContent(space(3)).addContent(dots.build());
-        }
-        inner.addContent(mid.build());
-
+                .addContent(gap(Math.max(0.5f, nowMin / 4f - 2), 9)).addContent(line(4, WHITE, 9)).build();
         LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(arc(360, GRAY, 5))
-                .addContent(day.build())
-                .addContent(dot)
-                .addContent(inner.build());
+                .addContent(arc(360, GRAY, 5)).addContent(day.build()).addContent(dot);
 
-        // нажатие — открыть «Светлячок» на часах (последнее событие)
+        if (expanded) { // ---- развёрнутый график: только сутки и список ----
+            LayoutElementBuilders.Column.Builder list = col();
+            int total = 0; for (int i = 0; i < rows.length(); i++) { JSONObject r = rows.optJSONObject(i); if (r != null && !r.isNull("e")) total += r.optInt("e") - r.optInt("a"); }
+            list.addContent(text(rows.length() == 0 ? "Сегодня" : "Сегодня · " + Math.round(total / 60f) + " ч", 13, BLUE, true)).addContent(space(4));
+            if (rows.length() == 0) list.addContent(text("без отключений", 15, GREEN, true));
+            for (int i = 0; i < rows.length() && i < 4; i++) {
+                JSONObject r = rows.optJSONObject(i); String st = r.optString("state");
+                String t = hm(r.optInt("a")) + "–" + (r.isNull("e") ? "…" : hm(r.optInt("e"))) + (st.equals("now") ? " · сейчас" : "");
+                list.addContent(text(t, st.equals("now") ? 14 : 15, st.equals("done") || st.equals("skipped") ? DIM : WHITE, st.equals("now")));
+            }
+            if (tom != null && tom.length() > 0) {
+                int tt = 0; for (int i = 0; i < tom.length(); i++) tt += tom.optJSONObject(i).optInt("e") - tom.optJSONObject(i).optInt("a");
+                list.addContent(space(5)).addContent(divider(130)).addContent(space(5))
+                    .addContent(text("Завтра · " + Math.round(tt / 60f) + " ч", 13, BLUE, true));
+                for (int i = 0; i < tom.length() && i < 3; i++)
+                    list.addContent(text(hm(tom.optJSONObject(i).optInt("a")) + "–" + hm(tom.optJSONObject(i).optInt("e")), 14, WHITE, false));
+            }
+            ring.addContent(inner(list.build()));
+            return build(ring.build(), clickLoad("back"));
+        }
+
+        // ---- внутреннее кольцо: заряд, засечки на 10/20/50 % ----
+        LayoutElementBuilders.Box.Builder in = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(11)).build())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .addContent(arc(360, GRAY));
+        if (soc > 0) in.addContent(arc(3.6f * Math.min(100, soc), col));
+        if (!full) in.addContent(new LayoutElementBuilders.Arc.Builder()
+                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
+                .addContent(gap(35, 8)).addContent(line(2, 0xFF000000, 8))
+                .addContent(gap(34, 8)).addContent(line(2, 0xFF000000, 8))
+                .addContent(gap(106, 8)).addContent(line(2, 0xFF000000, 8)).build());
+
+        // ---- плашка: подпись над ней и отключения сегодня; тап — развернуть график ----
+        String pl = "сегодня"; int plc = GREY;
+        if (known && !on && cur == null) {
+            if (dtek != null) { pl = dtek.optString("kind", "авария") + " · ДТЭК"; plc = AMBER; }
+            else { pl = "вне графика"; plc = RED; }
+        }
+        LayoutElementBuilders.Row.Builder slots = new LayoutElementBuilders.Row.Builder();
+        int shown = 0, startI = Math.max(0, rows.length() - 3);
+        for (int i = startI; i < rows.length(); i++) {
+            JSONObject r = rows.optJSONObject(i); String st = r.optString("state");
+            if (shown++ > 0) slots.addContent(hspace(9));
+            slots.addContent(text(span(r.optInt("a"), r.isNull("e") ? nowMin : r.optInt("e")), 13,
+                    st.equals("now") ? BLUE : st.equals("next") ? WHITE : DIM, true));
+        }
+        if (shown == 0) slots.addContent(text("без отключений", 13, GREEN, true));
+        LayoutElementBuilders.Box plaque = new LayoutElementBuilders.Box.Builder()
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder()
+                        .setBackground(new ModifiersBuilders.Background.Builder().setColor(ColorBuilders.argb(PLAQUE))
+                                .setCorner(new ModifiersBuilders.Corner.Builder().setRadius(DimensionBuilders.dp(12)).build()).build())
+                        .setPadding(new ModifiersBuilders.Padding.Builder().setStart(DimensionBuilders.dp(11)).setEnd(DimensionBuilders.dp(11))
+                                .setTop(DimensionBuilders.dp(3)).setBottom(DimensionBuilders.dp(4)).build())
+                        .setClickable(clickLoad("sched")).build())
+                .addContent(slots.build()).build();
+
+        LayoutElementBuilders.Column.Builder mid = col()
+                .addContent(text(pl, 12, plc, false)).addContent(space(2)).addContent(plaque);
+
+        String head = !known ? "● свет ?" : on ? "● свет есть" : "● нет света";
+        String dur = known && !d.isNull("since") ? since(now - d.optLong("since")) : "";
+        if (full) { // заряжена — лаконично: статус, крупно 100 %, ближайшее отключение
+            mid.addContent(space(9)).addContent(text(head + (dur.isEmpty() ? "" : " · " + dur), 13, GREEN, true))
+               .addContent(space(1)).addContent(text(soc + "%", 40, WHITE, true));
+            String[] nx = nxt != null ? new String[]{"отключат", hm(nxt.optInt("a"))}
+                    : tom != null && tom.length() > 0 ? new String[]{"завтра", hm(tom.optJSONObject(0).optInt("a"))} : null;
+            if (nx != null) mid.addContent(new LayoutElementBuilders.Row.Builder()
+                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM)
+                    .addContent(text(nx[0], 13, GREY, false)).addContent(hspace(6)).addContent(text(nx[1], 16, BLUE, true)).build());
+            mid.addContent(space(5));
+        } else {
+            mid.addContent(space(6)).addContent(new LayoutElementBuilders.Row.Builder()
+                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                    .addContent(text(soc >= 0 ? soc + "%" : "–%", 34, soc < 0 ? DIM : low ? RED : WHITE, true))
+                    .addContent(hspace(6))
+                    .addContent(new LayoutElementBuilders.Column.Builder().setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
+                            .addContent(text(head, 13, col, true)).addContent(text(dur, 17, WHITE, true)).build())
+                    .build());
+            // левая колонка — батарея, правая — свет
+            String l1, v1; int c1 = WHITE;
+            if (soc < 0) { l1 = "батарея"; v1 = "н/д"; c1 = DIM; }
+            else if (!known || !on) { l1 = "хватит"; v1 = d.isNull("until") || !d.has("until") ? "—" : clock(d.optLong("until")); if (low) c1 = RED; }
+            else if (charging && d.has("until") && !d.isNull("until")) { l1 = "зарядится"; v1 = clock(d.optLong("until")); }
+            else { l1 = "батарея"; v1 = "в покое"; c1 = GREY; }
+            String l2, v2; int c2 = BLUE;
+            if (known && !on) {
+                l2 = "включат";
+                if (cur != null) v2 = hm(cur.optInt("e"));
+                else if (dtek != null && hhmm(dtek.optString("until", null)) != null) { v2 = "~" + hhmm(dtek.optString("until")); c2 = AMBER; }
+                else { v2 = "?"; c2 = RED; }
+            } else if (nxt != null) { l2 = "отключат"; v2 = hm(nxt.optInt("a")); }
+            else if (tom != null && tom.length() > 0) { l2 = "завтра"; v2 = hm(tom.optJSONObject(0).optInt("a")); }
+            else { l2 = "отключат"; v2 = "—"; c2 = DIM; }
+            mid.addContent(space(5)).addContent(divider(136)).addContent(space(4))
+               .addContent(new LayoutElementBuilders.Row.Builder()
+                    .addContent(cell(l1, v1, c1)).addContent(hspace(8)).addContent(cell(l2, v2, c2)).build())
+               .addContent(space(3));
+        }
+        // связь: облако SmartESS, плата у батареи, плата ↔ BMS
+        JSONObject ln = d.optJSONObject("link");
+        LayoutElementBuilders.Row.Builder icons = new LayoutElementBuilders.Row.Builder();
+        String[][] L = {{"cloud", "cloud"}, {"board", "chip"}, {"bms", "batt"}};
+        for (int i = 0; i < 3; i++) {
+            if (i > 0) icons.addContent(hspace(15));
+            boolean ok = ln == null || ln.optBoolean(L[i][0], true);
+            icons.addContent(new LayoutElementBuilders.Image.Builder().setResourceId(L[i][1])
+                    .setWidth(DimensionBuilders.dp(14)).setHeight(DimensionBuilders.dp(14))
+                    .setColorFilter(new LayoutElementBuilders.ColorFilter.Builder().setTint(ColorBuilders.argb(ok ? GREEN : RED)).build()).build());
+        }
+        mid.addContent(icons.build());
+
+        in.addContent(new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(12)).build())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .addContent(mid.build()).build());
+        ring.addContent(in.build());
+        // нажатие мимо плашки — открыть «Светлячок» на часах
+        return build(ring.build(), new ModifiersBuilders.Clickable.Builder().setId("open")
+                .setOnClick(new ActionBuilders.LaunchAction.Builder().setAndroidActivity(new ActionBuilders.AndroidActivity.Builder()
+                        .setPackageName(c.getPackageName()).setClassName(AlertActivity.class.getName()).build()).build()).build());
+    }
+
+    static TileBuilders.Tile build(LayoutElementBuilders.LayoutElement content, ModifiersBuilders.Clickable click) {
         LayoutElementBuilders.Box root = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setClickable(new ModifiersBuilders.Clickable.Builder()
-                        .setId("open").setOnClick(new ActionBuilders.LaunchAction.Builder()
-                                .setAndroidActivity(new ActionBuilders.AndroidActivity.Builder()
-                                        .setPackageName(c.getPackageName()).setClassName(AlertActivity.class.getName()).build())
-                                .build()).build()).build())
-                .addContent(ring.build())
-                .build();
-
-        return new TileBuilders.Tile.Builder()
-                .setResourcesVersion("1")
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setClickable(click).build())
+                .addContent(content).build();
+        return new TileBuilders.Tile.Builder().setResourcesVersion(RES)
                 .setFreshnessIntervalMillis(10 * 60 * 1000)
-                .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root))
-                .build();
+                .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root)).build();
     }
+    static LayoutElementBuilders.Box inner(LayoutElementBuilders.LayoutElement e) {
+        return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(20)).build())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER).addContent(e).build();
+    }
+    static ModifiersBuilders.Clickable clickLoad(String id) {
+        return new ModifiersBuilders.Clickable.Builder().setId(id).setOnClick(new ActionBuilders.LoadAction.Builder().build()).build();
+    }
+    static ModifiersBuilders.Padding pad(int dp) { return new ModifiersBuilders.Padding.Builder().setAll(DimensionBuilders.dp(dp)).build(); }
+    static LayoutElementBuilders.Column.Builder col() {
+        return new LayoutElementBuilders.Column.Builder().setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER);
+    }
+    static LayoutElementBuilders.Column cell(String label, String value, int color) {
+        return col().setWidth(DimensionBuilders.dp(68))
+                .addContent(text(label, 13, GREY, false)).addContent(text(value, 16, color, true)).build();
+    }
+    static LayoutElementBuilders.Box divider(int dp) {
+        return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.dp(dp)).setHeight(DimensionBuilders.dp(1))
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setBackground(new ModifiersBuilders.Background.Builder()
+                        .setColor(ColorBuilders.argb(LINE)).build()).build()).build();
+    }
+    static LayoutElementBuilders.Spacer hspace(int dp) { return new LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(dp)).build(); }
 
     static LayoutElementBuilders.Arc arc(float deg, int color) { return arc(deg, color, 8); }
     static LayoutElementBuilders.Arc arc(float deg, int color, int dp) {
