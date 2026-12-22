@@ -19,7 +19,25 @@ public class AlertActivity extends Activity {
     static volatile long shownAt; // когда круг последний раз показался на экране
     Face face;
 
-    @Override protected void onResume() { super.onResume(); shownAt = System.currentTimeMillis(); }
+    @Override protected void onResume() {
+        super.onResume();
+        shownAt = System.currentTimeMillis();
+        // круг на экране — всплывающее уведомление больше не нужно поверх: переложить его в список тихо
+        android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+        if (nm == null) return;
+        for (android.service.notification.StatusBarNotification sb : nm.getActiveNotifications()) {
+            android.app.Notification n = sb.getNotification();
+            if (!"alerts".equals(n.getChannelId())) continue;
+            android.os.Bundle x = n.extras;
+            android.app.Notification q = new android.app.Notification.Builder(this, "log")
+                    .setSmallIcon(R.drawable.ic_notif).setColor(n.color)
+                    .setContentTitle(x.getCharSequence(android.app.Notification.EXTRA_TITLE))
+                    .setContentText(x.getCharSequence(android.app.Notification.EXTRA_TEXT))
+                    .setContentIntent(n.contentIntent).setAutoCancel(true).build();
+            nm.cancel(sb.getId());
+            nm.notify(sb.getId(), q);
+        }
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);

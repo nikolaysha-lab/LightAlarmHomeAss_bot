@@ -18,6 +18,8 @@ final class Watch {
 
     /** Стоит ли «Светлячок» на часах. В фоне спрашиваем часы (до 3 с), на главном потоке — по последнему ответу. */
     static boolean hasApp(Context c) {
+        // часы недавно подтвердили получение — точно есть, спрашивать не нужно
+        if (System.currentTimeMillis() - Push.p(c).getLong("watchAck", 0) < 30L * 86400_000) return true;
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return Push.p(c).getBoolean("watchApp", false);
         try {
             CapabilityInfo ci = Tasks.await(Wearable.getCapabilityClient(c.getApplicationContext())
@@ -39,6 +41,8 @@ final class Watch {
                     .getCapability("svet_watch", CapabilityClient.FILTER_ALL), 10, TimeUnit.SECONDS);
             sb.append("\n«Светлячок» на часах: ").append(ci.getNodes().isEmpty() ? "не виден" : "есть");
             Push.p(c).edit().putBoolean("watchApp", !ci.getNodes().isEmpty()).apply();
+            long ack = Push.p(c).getLong("watchAck", 0);
+            sb.append("\nЧасы подтвердили получение: ").append(ack == 0 ? "ещё ни разу" : new java.text.SimpleDateFormat("d.MM HH:mm:ss").format(new java.util.Date(ack)));
         } catch (Exception e) { sb.append("\nОшибка: ").append(e.getMessage()); }
         String last = Push.p(c).getString("watchLast", ""), err = Push.p(c).getString("watchErr", "");
         if (!last.isEmpty()) sb.append("\nПоследнее: ").append(last);

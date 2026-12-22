@@ -23,6 +23,8 @@ public class WatchListener extends WearableListenerService {
         String json = new String(e.getData(), StandardCharsets.UTF_8);
         getSharedPreferences("w", 0).edit().putString("last", json).putLong("at", System.currentTimeMillis()).apply();
         try { show(this, new JSONObject(json)); } catch (Exception ignored) {}
+        // ответ телефону: «Светлячок» на часах есть — телефонное уведомление сюда больше не слать
+        try { com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.getSourceNodeId(), "/svet_ack", new byte[0]); } catch (Exception ignored) {}
     }
 
     static int color(String type) {
