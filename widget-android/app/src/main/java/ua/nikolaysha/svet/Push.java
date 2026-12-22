@@ -118,6 +118,59 @@ final class Push {
         return a.isEmpty() ? b : b.isEmpty() ? a : a + " · " + b;
     }
 
+    static final int MUTED = 0xFF8E8E93, BLUE = 0xFF4AA3FF, AMBER = 0xFFFFB547, GREEN = 0xFF3ECF7A;
+
+    /** правая колонка карточки: отключения сегодня (данные те же, что у виджета) */
+    static final class Sched { String title = "отключения сегодня", next = ""; CharSequence list = "", note = ""; }
+
+    static String hm(int m) { m = ((m % 1440) + 1440) % 1440; return String.format(java.util.Locale.ROOT, "%02d:%02d", m / 60, m % 60); }
+    static String clockDur(int min) { min = Math.max(0, min); return (min / 60) + ":" + String.format(java.util.Locale.ROOT, "%02d", min % 60); }
+
+    static Sched sched(Context c, String type, String until) {
+        Sched s = new Sched();
+        try {
+            org.json.JSONObject d = new org.json.JSONObject(c.getSharedPreferences("svet", 0).getString("data", "{}"));
+            org.json.JSONArray rows = d.optJSONArray("rows"), tom = d.optJSONArray("tom");
+            java.util.Calendar k = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Kyiv"));
+            int now = k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE);
+            android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
+            StringBuilder plan = new StringBuilder();
+            org.json.JSONObject cur = null, nxt = null;
+            if (rows != null) for (int i = 0; i < rows.length(); i++) {
+                org.json.JSONObject r = rows.optJSONObject(i); if (r == null) continue;
+                String st = r.optString("state"); int a = r.optInt("a"), e = r.isNull("e") ? now : r.optInt("e");
+                String t = hm(a) + "–" + (e >= 1440 ? "24:00" : hm(e));
+                if (!st.equals("done") && !st.equals("skipped")) plan.append(plan.length() > 0 ? ", " : "").append(t);
+                if (st.equals("now") && cur == null) cur = r;
+                if (st.equals("next") && nxt == null) nxt = r;
+                int col = st.equals("now") ? BLUE : st.equals("next") ? 0 : MUTED;
+                if (b.length() > 0) b.append("\n");
+                int p0 = b.length(); b.append(t);
+                if (col != 0) b.setSpan(new android.text.style.ForegroundColorSpan(col), p0, b.length(), 0);
+            }
+            if (!until.isEmpty()) { // авария по адресу: что обещает ДТЭК
+                s.title = "ДТЭК обещает свет";
+                android.text.SpannableStringBuilder u = new android.text.SpannableStringBuilder(until.equals("?") ? "время не сообщили" : "до ~" + until);
+                u.setSpan(new android.text.style.ForegroundColorSpan(AMBER), 0, u.length(), 0);
+                s.list = u;
+                s.note = plan.length() > 0 ? "по графику: " + plan : "";
+                return s;
+            }
+            if (b.length() == 0) {
+                android.text.SpannableStringBuilder n = new android.text.SpannableStringBuilder("нет");
+                n.setSpan(new android.text.style.ForegroundColorSpan(GREEN), 0, n.length(), 0);
+                s.list = n;
+                if (tom != null && tom.length() > 0) s.note = "завтра с " + hm(tom.optJSONObject(0).optInt("a"));
+                return s;
+            }
+            s.list = b;
+            if (cur != null && !cur.isNull("e")) s.note = "включат через " + clockDur(cur.optInt("e") - now);
+            else if (nxt != null) { s.note = "через " + clockDur(nxt.optInt("a") - now); s.next = "отключат " + hm(nxt.optInt("a")); }
+            else if (tom != null && tom.length() > 0) s.note = "завтра с " + hm(tom.optJSONObject(0).optInt("a"));
+        } catch (Exception ignored) {}
+        return s;
+    }
+
     static String g(Map<String, String> d, String k) { String v = d == null ? null : d.get(k); return v == null ? "" : v; }
 
     static void show(Context c, String type, String title, String body, Map<String, String> d) {
@@ -137,7 +190,7 @@ final class Push {
         boolean power = "off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type) || "full".equals(type);
         boolean card = power && !(soc.isEmpty() && right.isEmpty());
         Notification.WearableExtender wear = new Notification.WearableExtender();
-        if (power) { // кнопки: график, батарея, тихо до утра
+        if (power && !"full".equals(type)) { // кнопки: график, батарея, тихо до утра
             android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(c, R.drawable.ic_notif);
             nb.addAction(new Notification.Action.Builder(ic, "График", SvetWidget.link(c, SvetWidget.OPEN_DTEK, 21)).build());
             nb.addAction(new Notification.Action.Builder(ic, "Батарея", SvetWidget.link(c, SvetWidget.OPEN_APP, 22)).build());
@@ -149,64 +202,80 @@ final class Push {
             wear.addAction(quietA);
         }
         if (card) {
-            // карточка как у виджета; свёрнуто — одна строка: «Свет пропал · 100% · хватит до 02:05»
-            String h = head(title);
-            StringBuilder line = new StringBuilder(h);
-            if (!soc.isEmpty()) line.append(" · ").append(soc).append('%');
-            if (!note.isEmpty()) line.append(" · ").append(note.replaceAll(" · .*$", ""));
-            else if (!right.isEmpty()) line.append(" · ").append(right);
-            RemoteViews small = new RemoteViews(c.getPackageName(), R.layout.notif_small);
-            small.setTextViewText(R.id.n_line, line);
+            // карточка в стиле виджета: слева статус, крупно заряд, подпись, полоса; справа отключения сегодня
+            String h = head(title), noteS = note.replaceAll(" · .*$", "");
+            String sub = "full".equals(type) ? (noteS + (right.isEmpty() ? "" : " " + right)).trim()
+                    : "on".equals(type) ? right
+                    : "battery".equals(type) ? noteS + (right.isEmpty() ? "" : (noteS.isEmpty() ? "" : " · ") + right)
+                    : noteS.isEmpty() ? right : noteS;
+            Sched sc = sched(c, type, g(d, "c_until"));
             RemoteViews big = new RemoteViews(c.getPackageName(), R.layout.notif_big);
-            big.setInt(R.id.n_stripe, "setBackgroundColor", color);
+            big.setTextColor(R.id.n_dot, color);
             big.setTextViewText(R.id.n_head, h);
-            big.setTextColor(R.id.n_head, color);
-            big.setTextViewText(R.id.n_right, ""); // «свет был …» не влезало рядом с заголовком — теперь внизу
             if (soc.isEmpty()) {
                 big.setViewVisibility(R.id.n_battrow, android.view.View.GONE);
                 big.setViewVisibility(R.id.n_bar, android.view.View.GONE);
             } else {
-                big.setTextViewText(R.id.n_soc, soc + "%");
-                big.setTextViewText(R.id.n_note, note);
+                big.setTextViewText(R.id.n_soc, soc);
+                big.setTextViewText(R.id.n_unit, "%");
                 int pct = 0; try { pct = Integer.parseInt(soc); } catch (Exception ignored) {}
                 big.setImageViewBitmap(R.id.n_bar, bar(pct, color));
             }
-            String bottom = right.isEmpty() ? r1 : r1.isEmpty() ? right : right + "\n" + r1; // «свет был 4 ч 20 мин» и строка графика
-            big.setTextViewText(R.id.n_r1, bottom);
-            big.setViewVisibility(R.id.n_r1, bottom.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            big.setTextViewText(R.id.n_note, sub);
+            if ("critical".equals(type)) big.setTextColor(R.id.n_note, color);
+            big.setViewVisibility(R.id.n_note, sub.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            big.setTextViewText(R.id.n_rtitle, sc.title);
+            big.setTextViewText(R.id.n_list, sc.list);
+            big.setTextViewText(R.id.n_rnote, sc.note);
+            big.setViewVisibility(R.id.n_rnote, sc.note.length() == 0 ? android.view.View.GONE : android.view.View.VISIBLE);
+            // свёрнуто — одна строка: «Свет пропал · 85% · хватит до 02:05»
+            StringBuilder line = new StringBuilder(h);
+            if (!soc.isEmpty()) line.append(" · ").append(soc).append('%');
+            String tail = "on".equals(type) && !sc.next.isEmpty() ? sc.next : !noteS.isEmpty() ? noteS : right;
+            if (!tail.isEmpty()) line.append(" · ").append(tail);
+            RemoteViews small = new RemoteViews(c.getPackageName(), R.layout.notif_small);
+            small.setTextViewText(R.id.n_line, line);
             nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
-            // часы (Galaxy Watch) карточку не показывают: им кольцо заряда картинкой, заголовок с цветной точкой и две короткие строки
+            // часы (Galaxy Watch) карточку не показывают: заголовок с цветной точкой и короткие строки
             String dot = "on".equals(type) || "full".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "🔴 ";
             nb.setContentTitle(dot + h).setContentText(watchText(note, r1, right));
-            // кольцо справа убрано: на телефоне дублировало заряд из карточки
         } else if ("schedule".equals(type)) {
-            // карточка графика в том же стиле: строки «🔴 08:00 – 10:30 · 2,5 ч» → крупный список, «было: …» — мелко
+            // карточка графика в стиле виджета: слева сколько без света крупно, справа отключения и «было»
             String h = head(title), sub = "", was = "";
-            StringBuilder list = new StringBuilder(), shortL = new StringBuilder();
+            StringBuilder shortL = new StringBuilder();
+            android.text.SpannableStringBuilder list = new android.text.SpannableStringBuilder();
             for (String ln : body.split("\n")) {
                 String t = ln.trim(); if (t.isEmpty()) continue;
                 boolean slot = !Character.isLetterOrDigit(t.codePointAt(0)) && t.matches(".*\\d{1,2}:\\d{2}.*");
                 if (slot) {
-                    String x = t.replaceAll("^[^\\p{L}\\p{N}]+", "").trim();
-                    list.append(list.length() > 0 ? "\n" : "").append(x);
-                    String tm = x.replaceAll(" · .*$", "").replace(" – ", "–");
+                    String tm = t.replaceAll("^[^\\p{L}\\p{N}]+", "").replaceAll(" · .*$", "").replace(" – ", "–").trim();
+                    if (list.length() > 0) list.append("\n");
+                    list.append(tm);
                     shortL.append(shortL.length() > 0 ? ", " : "").append(tm);
-                } else if (t.startsWith("было")) was = t;
-                else sub = sub.isEmpty() ? t : sub + "\n" + t;
+                } else if (t.startsWith("было")) was = t.replace("было:", "было").replace(" – ", "–");
+                else if (sub.isEmpty()) sub = t;
             }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("без света ([\\d,.]+) ?ч").matcher(sub);
+            boolean hours = m.find();
             RemoteViews small = new RemoteViews(c.getPackageName(), R.layout.notif_small);
-            small.setTextViewText(R.id.n_line, h + (shortL.length() > 0 ? " · " + shortL : sub.isEmpty() ? "" : " · " + sub.split("\n")[0]));
-            RemoteViews big = new RemoteViews(c.getPackageName(), R.layout.notif_sched);
-            big.setInt(R.id.s_stripe, "setBackgroundColor", color);
-            big.setTextViewText(R.id.s_head, h);
-            big.setTextColor(R.id.s_head, color);
-            big.setTextViewText(R.id.s_sub, sub);
-            big.setViewVisibility(R.id.s_sub, sub.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
-            big.setTextViewText(R.id.s_list, list);
-            big.setViewVisibility(R.id.s_list, list.length() == 0 ? android.view.View.GONE : android.view.View.VISIBLE);
-            big.setTextViewText(R.id.s_was, was);
-            big.setViewVisibility(R.id.s_was, was.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
-            nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
+            small.setTextViewText(R.id.n_line, h + (shortL.length() > 0 ? " · " + shortL : sub.isEmpty() ? "" : " · " + sub));
+            if (list.length() == 0 && !hours && !sub.contains("свет весь день")) {
+                nb.setStyle(new Notification.BigTextStyle().bigText(body)); // экстренные и прочие сообщения ДТЭК — просто текст
+            } else {
+                RemoteViews big = new RemoteViews(c.getPackageName(), R.layout.notif_sched);
+                big.setTextColor(R.id.s_dot, color);
+                big.setTextViewText(R.id.s_head, h);
+                String day = h.contains("завтра") ? "завтра" : h.contains("сегодня") ? "сегодня" : "";
+                big.setTextViewText(R.id.s_big, hours ? m.group(1) : "0");
+                big.setTextViewText(R.id.s_unit, "ч");
+                big.setTextViewText(R.id.s_sub, hours ? ("без света " + day).trim() : "свет весь день");
+                big.setTextViewText(R.id.s_rtitle, sub.replaceAll(" · .*$", "").toLowerCase(java.util.Locale.ROOT));
+                if (list.length() == 0) list.append("отключений нет");
+                big.setTextViewText(R.id.s_list, list);
+                big.setTextViewText(R.id.s_was, was);
+                big.setViewVisibility(R.id.s_was, was.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+                nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
+            }
             nb.setContentTitle("📅 " + h).setContentText(shortL.length() > 0 ? shortL.toString() : sub);
         } else {
             nb.setStyle(new Notification.BigTextStyle().bigText(body));

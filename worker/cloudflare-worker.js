@@ -376,7 +376,7 @@ async function handleBms(request, env) {
     if (soc >= 100 && !alerts.full && b.grid !== false) {
       alerts.full = true; changed = true;
       const cs = alerts.cs, R = [];
-      const fullCard = { soc: "100", note: cs ? `${Math.round(cs.soc)}% → 100%` : "", right: cs ? "за " + hClock(now - cs.at) : "" };
+      const fullCard = { soc: "100", note: cs ? `с ${Math.round(cs.soc)}% до 100%` : "", right: cs ? "за " + hClock(now - cs.at) : "" };
       if (cs) {
         R.push(row(CHG, "", `${Math.round(cs.soc)}% → 100% за ${fmtDuration(now - cs.at)}`));
         const wh = (st.tot_in || 0) + din - (cs.wh || 0);
@@ -680,7 +680,7 @@ async function setGrid(env, gridOn, volts, source, bmsData) {
   const text = gridMsg(gridOn, kyivTime(), dur, b, volts, last, pl);
   await tgSendAll(env, text, undefined, gridKb(gridOn, now, env), "light");
   await pushSend(env, gridOn ? "on" : "off", (gridOn ? "🟢 Свет дали · " : "🔴 Свет пропал · ") + kyivTime(), plainLines(text).slice(1).join("\n"),
-    pushCard(b, (gridOn ? "не было " : "свет был ") + dur, pl));
+    pushCard(b, (gridOn ? "не было " : "свет был ") + hClock(now - (state.since || now)), pl));
 }
 // 📅 строка прогноза: когда по графику вернут свет и сколько останется / следующее отключение
 async function progLine(env, b, gridOn) {
@@ -978,8 +978,12 @@ async function addrCheck(env) {
   const head = again ? "🛠 <b>ДТЭК изменил время восстановления</b>" : "🛠 <b>ДТЭК: отключение по нашему адресу</b>";
   const text = msg([head], quote([row("⚠️", "", "Причина: " + esc(res.reason || "не указана")), res.start ? row("🕒", "", "с " + esc(res.start)) : null, res.end ? row("✅", "", "обещают свет до " + esc(res.end)) : null].filter(Boolean)));
   await tgSendAll(env, text, undefined, undefined, "light");
+  let card = {};
+  try { const b = await getBms(env); if (b && b.soc != null) { await enrich(env, b, st); card = pushCard({ ...b, fresh: true }, "", null); } } catch (e) {}
+  const um = String(res.end || "").match(/\d{1,2}:\d{2}/);
+  card.until = um ? um[0] : "?";
   await pushSend(env, "off", again ? "🛠 ДТЭК: новое время восстановления" : "🛠 ДТЭК: " + (res.reason || "отключение по адресу"),
-    plainLines(text).slice(1).join("\n"));
+    plainLines(text).slice(1).join("\n"), card);
 }
 // ---------- карточка графика ДТЭК картинкой (встроенный браузер Cloudflare, ~3 сек на снимок) ----------
 const slotsOf = r => { const s = new Array(48).fill(0); (r || []).forEach(([a, b]) => { for (let m = a; m < b; m += 30) s[m / 30] = 1; }); return s; };
