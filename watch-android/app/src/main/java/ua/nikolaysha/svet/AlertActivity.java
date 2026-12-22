@@ -37,12 +37,15 @@ public class AlertActivity extends Activity {
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); load(); }
 
     void load() {
-        try { face.d = new JSONObject(getSharedPreferences("w", 0).getString("last", "{}")); } catch (Exception e) { face.d = new JSONObject(); }
+        android.content.SharedPreferences sp = getSharedPreferences("w", 0);
+        try { face.d = new JSONObject(sp.getString("last", "{}")); } catch (Exception e) { face.d = new JSONObject(); }
+        face.at = sp.getLong("at", 0);
         face.invalidate();
     }
 
     static class Face extends View {
         JSONObject d = new JSONObject();
+        long at; // когда пришло событие — чтобы понять, «сегодня» в графике это ещё сегодня или уже нет
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         Face(Context c) { super(c); setBackgroundColor(0xFF000000); }
 
@@ -106,6 +109,12 @@ public class AlertActivity extends Activity {
             text(cv, was, cx, cy + h * 0.335f, w * 0.05f, 0xFF888888, false);
         }
 
+        static long day(java.util.Calendar c) {
+            java.util.Calendar x = (java.util.Calendar) c.clone();
+            x.set(java.util.Calendar.HOUR_OF_DAY, 12); x.set(java.util.Calendar.MINUTE, 0); x.set(java.util.Calendar.SECOND, 0); x.set(java.util.Calendar.MILLISECOND, 0);
+            return x.getTimeInMillis();
+        }
+
         /** график ДТЭК: кольцо — сутки (0 ч сверху), отключения закрашены, бледным — как было до изменения */
         void schedule(Canvas cv, RectF o, String head, String lines, int col) {
             float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
@@ -128,6 +137,18 @@ public class AlertActivity extends Activity {
             }
             arcs(cv, o, old, (col & 0x00FFFFFF) | 0x4D000000);
             arcs(cv, o, now, col);
+            // точка «сейчас», если график на сегодняшний день
+            java.util.Calendar k = java.util.Calendar.getInstance(), got = java.util.Calendar.getInstance();
+            got.setTimeInMillis(at);
+            int days = (int) Math.round((day(k) - day(got)) / 86_400_000.0);
+            if (at > 0 && (head.contains("сегодня") && days == 0 || head.contains("завтра") && days == 1)) {
+                double a = Math.toRadians(-90 + (k.get(java.util.Calendar.HOUR_OF_DAY) * 60 + k.get(java.util.Calendar.MINUTE)) / 4.0);
+                float rr = w / 2 - w * 0.045f, px = cx + rr * (float) Math.cos(a), py = cy + rr * (float) Math.sin(a);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF000000); cv.drawCircle(px, py, w * 0.042f, p);
+                p.setColor(0xFFFFFFFF); cv.drawCircle(px, py, w * 0.028f, p);
+                if (head.contains("завтра")) head = head.replace("завтра", "сегодня");
+            }
             float rl = w * 0.355f;
             String[] hrs = {"0", "6", "12", "18"};
             for (int i = 0; i < 4; i++) {
