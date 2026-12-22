@@ -16,7 +16,8 @@ android {
         // постоянный ключ из репозитория: новая версия ставится поверх старой, виджет не слетает
         main { storeFile file("svet.keystore"); storePassword "svetdoma"; keyAlias "svet"; keyPassword "svetdoma" }
     }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.main } }
+    buildTypes { release { minifyEnabled true; shrinkResources true; signingConfig signingConfigs.main
+        proguardFiles getDefaultProguardFile("proguard-android-optimize.txt") } } // сжатие: файл меньше, быстрее ставится
     lint { checkReleaseBuilds false; abortOnError false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

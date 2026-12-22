@@ -18,7 +18,8 @@ android {
             keyPassword "moyqr2024"
         }
     }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+    buildTypes { release { minifyEnabled true; shrinkResources true; signingConfig signingConfigs.release
+        proguardFiles getDefaultProguardFile("proguard-android-optimize.txt") } } // сжатие: файл меньше, быстрее ставится
 }
 dependencies {
     implementation "com.google.zxing:core:3.5.3"

@@ -98,7 +98,6 @@ public class SvetTile extends TileService {
 
     static final int WHITE = 0xFFFFFFFF, GREY = 0xFF888888, DIM = 0xFF666666, DIM_BLUE = 0xFF24415E, PLAQUE = 0xFF16212C, LINE = 0xFF333333;
 
-    static String span(int a, int e) { return hh(a) + "–" + hh(e); }
     static String hh(int m) { m = ((m % 1440) + 1440) % 1440; return m % 60 == 0 ? String.format(Locale.ROOT, "%02d", m / 60) : hm(m); }
     static String since(long sec) { sec = Math.max(0, sec); long dd = sec / 86400; return (dd > 0 ? dd + " д " : "") + dur(sec % 86400); }
     static String hhmm(String s) { java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{1,2}:\\d{2}").matcher(s == null ? "" : s); return m.find() ? m.group() : null; }
