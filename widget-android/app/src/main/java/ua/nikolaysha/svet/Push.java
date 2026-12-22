@@ -40,7 +40,6 @@ final class Push {
             {"v2_battery", "🟠 Батарея садится", "Тихо в шторку. Заряд падает, света нет долго", "3", "FFB547"},
             {"v2_schedule", "📅 График ДТЭК", "Тихо в шторку. Новый график, изменения, экстренные", "3", "4AA3FF"},
             {"v2_full", "✅ Батарея заряжена", "Тихо в шторку. Со скольки и за сколько зарядилась", "3", "3ECF7A"},
-            {"v2_lift", "🛗 Лифт (режим для ребёнка)", "Всплывает. За 10 мин до отключения, свет пропал, свет дали", "4", "FFB547"},
             {"update", "📲 Новая версия приложения", "Нажми — скачается и установится поверх", "2", "4AA3FF"},
     };
     static final String[] OLD = {"off", "on", "battery", "schedule"};
@@ -78,6 +77,7 @@ final class Push {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         for (String old : OLD) nm.deleteNotificationChannel(old); // каналы первой версии
+        nm.deleteNotificationChannel("v2_lift"); // режим «Лифт» переехал в отдельное приложение
         for (String[] ch : CHANNELS) {
             NotificationChannel n = new NotificationChannel(ch[0], ch[1], Integer.parseInt(ch[3]));
             n.setDescription(ch[2]);
@@ -170,21 +170,6 @@ final class Push {
             else if (tom != null && tom.length() > 0) s.note = "завтра с " + hm(tom.optJSONObject(0).optInt("a"));
         } catch (Exception ignored) {}
         return s;
-    }
-
-    /** режим «Лифт»: на этом телефоне только короткие предупреждения про лифт (их повторяют и простые часы-браслеты) */
-    static boolean lift(Context c) { return p(c).getBoolean("lift", false); }
-    static void showLift(Context c, String type) {
-        channels(c);
-        NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm == null) return;
-        String t = "soon".equals(type) ? "⚠️ Через 10 мин отключат свет" : "off".equals(type) ? "🔴 Света нет" : "🟢 Свет есть";
-        String b = "soon".equals(type) ? "Лифтом не пользуйся" : "off".equals(type) ? "Лифт не работает — иди пешком" : "Лифт снова работает — подожди пару минут";
-        nm.notify(5, new Notification.Builder(c, "v2_lift").setSmallIcon(R.drawable.ic_notif)
-                .setColor("on".equals(type) ? 0xFF3ECF7A : "off".equals(type) ? 0xFFFF5A5F : 0xFFFFB547)
-                .setContentTitle(t).setContentText(b).setStyle(new Notification.BigTextStyle().bigText(b))
-                .setCategory(Notification.CATEGORY_ALARM).setAutoCancel(true)
-                .setContentIntent(SvetWidget.link(c, SvetWidget.OPEN_APP, 20)).build());
     }
 
     static String g(Map<String, String> d, String k) { String v = d == null ? null : d.get(k); return v == null ? "" : v; }

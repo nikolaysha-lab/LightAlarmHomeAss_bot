@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <!-- значок: тёмный круг, двери лифта и молния -->
+    <path android:fillColor="#FF1E2230" android:pathData="M24,0a24,24 0 1,0 0.01,0z"/>
+    <path android:fillColor="#FF3A3F52" android:pathData="M13,12h10.5v25h-10.5zM24.5,12h10.5v25h-10.5z"/>
+    <path android:fillColor="#FFFFD84A" android:pathData="M26.5,8L17,25h6l-2,15l11,-19h-6z"/>
+</vector>

@@ -162,18 +162,6 @@ public class SettingsActivity extends Activity {
         col.addView(test, new LinearLayout.LayoutParams(-1, -2));
         col.addView(text("Чтобы о свете и графике не приходило дважды: в боте «Открыть» → «Оповещения» выключи «Свет пропал / появился» и «График ДТЭК». Бот останется запасным каналом.", 13, false));
 
-        // режим «Лифт» — для телефона ребёнка (уведомления повторяют простые часы, например Redmi Watch)
-        col.addView(head("Режим «Лифт»"));
-        col.addView(text("Для телефона ребёнка: приходят только короткие предупреждения — за 10 минут до отключения по графику, «света нет — иди пешком» и «свет есть». Батарея и графики не приходят. Чтобы показывались на часах, включи уведомления «Светлячка» в Mi Fitness.", 13, false));
-        android.widget.Switch lift = new android.widget.Switch(this);
-        lift.setText("Режим «Лифт» на этом телефоне");
-        lift.setChecked(Push.lift(this));
-        lift.setOnCheckedChangeListener((v, on) -> Push.p(this).edit().putBoolean("lift", on).apply());
-        col.addView(lift, new LinearLayout.LayoutParams(-1, -2));
-        Button lt = new Button(this); lt.setText("Проверить: «Через 10 мин отключат»"); lt.setAllCaps(false);
-        lt.setOnClickListener(x -> Push.showLift(this, "soon"));
-        col.addView(lt, new LinearLayout.LayoutParams(-1, -2));
-
         // часы: что подключено и видно ли там «Светлячок»
         col.addView(head("Часы"));
         TextView wInfo = text("Нажми «Проверить часы»", 13, false);

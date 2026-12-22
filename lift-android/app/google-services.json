@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "166208549523",
+    "project_id": "svet-doma-838f3",
+    "storage_bucket": "svet-doma-838f3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:166208549523:android:aff57dbaebeef1b3999366",
+        "android_client_info": {
+          "package_name": "ua.nikolaysha.lift"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyAfOCfYIr5Jywrh0OSf2ii11VuYF_m_v-g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

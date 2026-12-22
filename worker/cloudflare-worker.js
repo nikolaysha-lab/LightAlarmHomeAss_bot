@@ -574,7 +574,10 @@ async function pushSend(env, type, title, body, card) {
     const data = { type, title: String(title || ""), body: String(body || ""), ts: String(nowSec()) };
     if (card) for (const [k, v] of Object.entries(card)) if (v) data["c_" + k] = String(v); // старые версии приложения их просто не читают
     let dead = false;
+    const liftType = type === "off" || type === "on" || type === "soon";
     for (const token of toks) {
+      // «Лифт» получает только свет пропал / дали / скоро отключат, остальные — всё, кроме «скоро»
+      if (reg.tokens[token].lift ? !liftType : type === "soon") continue;
       const r = await fetch(`https://fcm.googleapis.com/v1/projects/${a.pid}/messages:send`, { method: "POST",
         headers: { Authorization: "Bearer " + a.t, "Content-Type": "application/json" },
         body: JSON.stringify({ message: { token, data, android: { priority: "HIGH", ttl: type === "schedule" ? "21600s" : "1800s" } } }) });
@@ -594,6 +597,7 @@ async function pushRegister(request, env) {
   const reg = (await env.STATE.get("fcm", "json")) || { tokens: {} };
   if (ok(b.old)) delete reg.tokens[b.old];
   reg.tokens[b.token] = { at: nowSec(), name: String(b.name || "").slice(0, 40) };
+  if (b.lift === true) reg.tokens[b.token].lift = 1; // приложение «Светлячок · Лифт» (телефон ребёнка)
   const keys = Object.keys(reg.tokens).sort((x, y) => reg.tokens[y].at - reg.tokens[x].at);
   for (const k of keys.slice(10)) delete reg.tokens[k]; // не больше 10 телефонов: на бесплатном Cloudflare 50 запросов на запуск
   await env.STATE.put("fcm", JSON.stringify(reg));

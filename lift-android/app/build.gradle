@@ -1,0 +1,26 @@
+plugins {
+    id "com.android.application"
+    id "com.google.gms.google-services" // тот же проект Firebase, что у «Светлячка» (svet-doma-838f3)
+}
+android {
+    namespace "ua.nikolaysha.lift"
+    compileSdk 34
+    defaultConfig {
+        applicationId "ua.nikolaysha.lift"
+        minSdk 26
+        targetSdk 34
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+        versionName = "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+    signingConfigs {
+        // тот же постоянный ключ, что у «Светлячка»: новые версии ставятся поверх
+        main { storeFile file("../../widget-android/app/svet.keystore"); storePassword "svetdoma"; keyAlias "svet"; keyPassword "svetdoma" }
+    }
+    buildTypes { release { minifyEnabled true; shrinkResources true; signingConfig signingConfigs.main
+        proguardFiles getDefaultProguardFile("proguard-android-optimize.txt") } }
+    lint { checkReleaseBuilds false; abortOnError false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation "com.google.firebase:firebase-messaging:24.0.0"
+}

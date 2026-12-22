@@ -1,0 +1,30 @@
+name: Build lift APK
+on:
+  push:
+    paths: ["lift-android/**", ".github/workflows/build-lift.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Build
+        working-directory: lift-android
+        run: gradle --no-daemon assembleRelease
+      - name: Rename
+        run: cp lift-android/app/build/outputs/apk/release/app-release.apk svet-lift.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: svet-lift, path: svet-lift.apk }
+      # телефон ребёнка; не «последний релиз» — ссылка на svet-doma.apk не должна меняться
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: lift-v${{ github.run_number }}
+          name: "«Светлячок · Лифт» v${{ github.run_number }}"
+          files: svet-lift.apk
+          make_latest: false
