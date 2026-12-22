@@ -25,6 +25,12 @@ public class AlertActivity extends Activity {
         face.setOnClickListener(v -> finish());
         setContentView(face);
         load();
+        // первый запуск: без разрешения на уведомления часы не смогут всплывать
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+            return; // экран не закрываем, пока человек отвечает
+        }
         face.postDelayed(() -> finish(), 30_000); // через 30 с экран гаснет сам, уведомление остаётся
     }
 
