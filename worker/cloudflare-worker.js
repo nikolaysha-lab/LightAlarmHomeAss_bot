@@ -376,6 +376,7 @@ async function handleBms(request, env) {
     if (soc >= 100 && !alerts.full && b.grid !== false) {
       alerts.full = true; changed = true;
       const cs = alerts.cs, R = [];
+      const fullCard = { soc: "100", note: cs ? `${Math.round(cs.soc)}% → 100%` : "", right: cs ? "за " + hClock(now - cs.at) : "" };
       if (cs) {
         R.push(row(CHG, "", `${Math.round(cs.soc)}% → 100% за ${fmtDuration(now - cs.at)}`));
         const wh = (st.tot_in || 0) + din - (cs.wh || 0);
@@ -384,6 +385,7 @@ async function handleBms(request, env) {
       R.push(row("📦", "Ёмкость", `${Math.round(b.remain_ah ?? 0)} А·ч`), row("🔋", "Напряжение", `${f2(b.voltage ?? 0)} В`));
       delete alerts.cs;
       await tgSendAll(env, msg(["✅ <b>Батарея заряжена</b>", `🔋 <b>100%</b>  ${bar(100)}`], quote(R)), SILENT, undefined, "full");
+      await pushSend(env, "full", "✅ Батарея заряжена", [fullCard.note, fullCard.right].filter(Boolean).join(" · "), fullCard);
     }
     if (changed) await env.STATE.put("soc_alerts", JSON.stringify(alerts));
   }

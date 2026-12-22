@@ -27,7 +27,7 @@ public class WatchListener extends WearableListenerService {
     }
 
     static int color(String type) {
-        return "on".equals(type) ? 0xFF3ECF7A : "battery".equals(type) ? 0xFFFFB547 : "schedule".equals(type) ? 0xFF4AA3FF : 0xFFFF5A5F;
+        return "on".equals(type) || "full".equals(type) ? 0xFF3ECF7A : "battery".equals(type) ? 0xFFFFB547 : "schedule".equals(type) ? 0xFF4AA3FF : 0xFFFF5A5F;
     }
 
     static void show(Context c, JSONObject d) {

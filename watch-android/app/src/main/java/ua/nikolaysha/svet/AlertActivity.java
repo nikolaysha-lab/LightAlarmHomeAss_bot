@@ -56,53 +56,96 @@ public class AlertActivity extends Activity {
             cv.drawText(t, x, y, p);
         }
 
+        /** «08:00 – 12:00» → {480, 720}; все интервалы из строки */
+        static java.util.List<int[]> slots(String t) {
+            java.util.List<int[]> r = new java.util.ArrayList<>();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,2}):(\\d{2})\\s*[–-]\\s*(\\d{1,2}):(\\d{2})").matcher(t);
+            while (m.find()) r.add(new int[]{Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2)),
+                    Integer.parseInt(m.group(3)) * 60 + Integer.parseInt(m.group(4))});
+            return r;
+        }
+
+        void arcs(Canvas cv, RectF o, java.util.List<int[]> L, int color) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.BUTT); p.setColor(color);
+            for (int[] x : L) if (x[1] > x[0]) cv.drawArc(o, -90 + x[0] / 4f, (x[1] - x[0]) / 4f, false, p);
+        }
+
         @Override protected void onDraw(Canvas cv) {
             float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
             if (d.length() == 0) { text(cv, "Пока ничего не приходило", cx, cy, w * 0.06f, 0xFFBBBBBB, false); return; }
             String type = d.optString("type");
             int col = WatchListener.color(type);
             int soc = -1; try { soc = Integer.parseInt(d.optString("c_soc")); } catch (Exception ignored) {}
-            // кольцо по краю экрана: заряд батареи
             float sw = w * 0.045f, r = w / 2 - sw;
             RectF o = new RectF(cx - r, cy - r, cx + r, cy + r);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setStrokeCap(Paint.Cap.ROUND);
             p.setColor(0xFF2A2A2A); cv.drawArc(o, 0, 360, false, p);
-            if (soc > 0) { p.setColor(col); cv.drawArc(o, -90, 3.6f * Math.min(100, soc), false, p); }
             String head = d.optString("w_head");
             String lines = d.optString("w_lines");
-            if (soc < 0 && !lines.isEmpty()) { // график ДТЭК: полное синее кольцо и список отключений
-                p.setStyle(Paint.Style.STROKE); p.setColor(col); cv.drawArc(o, 0, 360, false, p);
-                text(cv, head.replace("Появился график", "График"), cx, cy - h * 0.22f, w * 0.07f, col, true);
-                String[] L = lines.split("\n");
-                float y = cy - h * 0.12f;
-                for (int i = 0; i < L.length && i < 5; i++) {
-                    String t = L[i].replaceAll("^[^\\p{L}\\p{N}]+", "").replace("  ", " ");
-                    if (i > 0) t = t.replaceAll(" · .*$", ""); // на часах только время отключения
-                    if (t.startsWith("было")) { // прежний график — мелко и серым, по интервалу в строку
-                        String[] P = t.replaceFirst("^было:?\\s*", "").split(",\\s*");
-                        for (int k = 0; k < P.length && k < 3; k++) {
-                            text(cv, (k == 0 ? "было " : "") + P[k], cx, y, w * 0.045f, 0xFF888888, false);
-                            y += h * 0.06f;
-                        }
-                        continue;
-                    }
-                    boolean first = i == 0;
-                    text(cv, t, cx, y, w * (first ? 0.056f : 0.07f), first ? 0xFFBBBBBB : 0xFFFFFFFF, !first);
-                    y += h * (first ? 0.11f : 0.095f);
-                }
-                if (L.length > 5) text(cv, "ещё " + (L.length - 5) + " — в телефоне", cx, y, w * 0.05f, 0xFF888888, false);
-                return;
+            if (soc < 0 && !lines.isEmpty()) { schedule(cv, o, head, lines, col); return; }
+            // кольцо — заряд батареи, засечки на 50, 20 и 10 %
+            if (soc > 0) { p.setColor(col); cv.drawArc(o, -90, 3.6f * Math.min(100, soc), false, p); }
+            p.setStrokeCap(Paint.Cap.BUTT); p.setStrokeWidth(w * 0.012f); p.setColor(0xFF000000);
+            for (int f : new int[]{50, 20, 10}) {
+                double a = Math.toRadians(-90 + 3.6 * f);
+                float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a), r0 = r - sw * 0.8f, r2 = r + sw * 0.8f;
+                cv.drawLine(cx + r0 * c1, cy + r0 * s1, cx + r2 * c1, cy + r2 * s1, p);
             }
             if ("battery".equals(type)) head = head.replaceAll("\\s*\\d+%$", ""); // процент и так крупно в центре
-            text(cv, "● " + head, cx, cy - h * 0.2f, w * 0.068f, col, true); // заголовок — только здесь, у графика свой
+            if ("full".equals(type)) head = "Заряжена";
+            text(cv, "● " + head, cx, cy - h * 0.23f, w * 0.068f, col, true);
+            String next = d.optString("w_next"), was = "off".equals(type) ? "" : d.optString("w_was");
             if (soc >= 0) {
-                text(cv, soc + "%", cx, cy + w * 0.07f, w * 0.22f, 0xFFFFFFFF, true);
-                text(cv, d.optString("w_note"), cx, cy + h * 0.15f, w * 0.06f, 0xFFBBBBBB, false);
+                text(cv, soc + "%", cx, cy + w * 0.06f, w * 0.23f, 0xFFFFFFFF, true);
+                text(cv, d.optString("w_note"), cx, cy + h * 0.155f, w * 0.06f, 0xFFBBBBBB, false);
             } else {
                 text(cv, d.optString("w_note"), cx, cy + w * 0.02f, w * 0.07f, 0xFFFFFFFF, true);
             }
-            text(cv, d.optString("w_next"), cx, cy + h * 0.25f, w * 0.064f, 0xFFFFFFFF, false);
-            if (!"off".equals(type)) text(cv, d.optString("w_was"), cx, cy + h * 0.33f, w * 0.05f, 0xFF888888, false);
+            if (next.isEmpty()) { next = was; was = ""; } // «за 3:20» у «Заряжена» — второй строкой
+            text(cv, next, cx, cy + h * 0.255f, w * 0.064f, 0xFFFFFFFF, false);
+            text(cv, was, cx, cy + h * 0.335f, w * 0.05f, 0xFF888888, false);
+        }
+
+        /** график ДТЭК: кольцо — сутки (0 ч сверху), отключения закрашены, бледным — как было до изменения */
+        void schedule(Canvas cv, RectF o, String head, String lines, int col) {
+            float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
+            java.util.List<int[]> now = new java.util.ArrayList<>(), old = new java.util.ArrayList<>();
+            String sub = "", rest = "";
+            for (String ln : lines.split("\n")) {
+                String t = ln.replaceAll("^[^\\p{L}\\p{N}]+", "").trim();
+                if (t.isEmpty()) continue;
+                if (t.startsWith("было")) old.addAll(slots(t));
+                else if (!slots(t).isEmpty() && !Character.isLetter(t.charAt(0))) now.addAll(slots(t));
+                else if (sub.isEmpty()) sub = t; else if (rest.isEmpty()) rest = t;
+            }
+            head = head.replace("Появился график", "График").replace(" на ", " · ");
+            if (now.isEmpty() && old.isEmpty()) { // экстренные и прочие сообщения ДТЭК без времени — просто текст
+                p.setStyle(Paint.Style.STROKE); p.setColor(col); cv.drawArc(o, 0, 360, false, p);
+                text(cv, head, cx, cy - h * 0.18f, w * 0.068f, col, true);
+                text(cv, sub, cx, cy, w * 0.06f, 0xFFFFFFFF, false);
+                text(cv, rest, cx, cy + h * 0.1f, w * 0.055f, 0xFFBBBBBB, false);
+                return;
+            }
+            arcs(cv, o, old, (col & 0x00FFFFFF) | 0x4D000000);
+            arcs(cv, o, now, col);
+            float rl = w * 0.355f;
+            String[] hrs = {"0", "6", "12", "18"};
+            for (int i = 0; i < 4; i++) {
+                double a = Math.toRadians(-90 + 90 * i);
+                text(cv, hrs[i], cx + rl * (float) Math.cos(a), cy + rl * (float) Math.sin(a) + w * 0.02f, w * 0.05f, 0xFF666666, false);
+            }
+            text(cv, head, cx, cy - h * 0.15f, w * 0.062f, col, true);
+            float y = cy - h * 0.03f;
+            for (int i = 0; i < now.size() && i < 3; i++) {
+                int[] x = now.get(i);
+                text(cv, String.format(java.util.Locale.ROOT, "%02d:%02d–%02d:%02d", x[0] / 60, x[0] % 60, x[1] / 60, x[1] % 60),
+                        cx, y, w * 0.075f, 0xFFFFFFFF, true);
+                y += h * 0.095f;
+            }
+            if (now.isEmpty()) { text(cv, "свет весь день", cx, y, w * 0.07f, 0xFFFFFFFF, true); y += h * 0.095f; }
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("без света[^·]*").matcher(sub);
+            String foot = now.size() > 3 ? "ещё " + (now.size() - 3) + " — в телефоне" : m.find() ? m.group().trim() : "";
+            text(cv, foot, cx, y - h * 0.01f, w * 0.05f, 0xFF888888, false);
         }
     }
 }

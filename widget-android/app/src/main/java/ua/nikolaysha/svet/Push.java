@@ -39,6 +39,7 @@ final class Push {
             {"v2_critical", "‼️ Инвертор вот-вот отключится", "Всплывает. Заряд почти на нуле", "4", "FF3B30"},
             {"v2_battery", "🟠 Батарея садится", "Тихо в шторку. Заряд падает, света нет долго", "3", "FFB547"},
             {"v2_schedule", "📅 График ДТЭК", "Тихо в шторку. Новый график, изменения, экстренные", "3", "4AA3FF"},
+            {"v2_full", "✅ Батарея заряжена", "Тихо в шторку. Со скольки и за сколько зарядилась", "3", "3ECF7A"},
             {"update", "📲 Новая версия приложения", "Нажми — скачается и установится поверх", "2", "4AA3FF"},
     };
     static final String[] OLD = {"off", "on", "battery", "schedule"};
@@ -124,7 +125,7 @@ final class Push {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         int color = color(type);
-        int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) || "critical".equals(type) ? 2 : 3;
+        int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) || "critical".equals(type) || "full".equals(type) ? 2 : 3;
         PendingIntent open = SvetWidget.link(c, "schedule".equals(type) ? SvetWidget.OPEN_DTEK : SvetWidget.OPEN_APP, 20);
         Notification.Builder nb = new Notification.Builder(c, row(type)[0])
                 .setSmallIcon(R.drawable.ic_notif)
@@ -133,7 +134,7 @@ final class Push {
                 .setContentText(body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body)
                 .setContentIntent(open);
         String soc = g(d, "c_soc"), note = g(d, "c_note"), right = g(d, "c_right"), r1 = g(d, "c_r1");
-        boolean power = "off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type);
+        boolean power = "off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type) || "full".equals(type);
         boolean card = power && !(soc.isEmpty() && right.isEmpty());
         Notification.WearableExtender wear = new Notification.WearableExtender();
         if (power) { // кнопки: график, батарея, тихо до утра
@@ -175,7 +176,7 @@ final class Push {
             big.setViewVisibility(R.id.n_r1, bottom.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
             nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
             // часы (Galaxy Watch) карточку не показывают: им кольцо заряда картинкой, заголовок с цветной точкой и две короткие строки
-            String dot = "on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "🔴 ";
+            String dot = "on".equals(type) || "full".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "🔴 ";
             nb.setContentTitle(dot + h).setContentText(watchText(note, r1, right));
             // кольцо справа убрано: на телефоне дублировало заряд из карточки
         } else if ("schedule".equals(type)) {
@@ -215,7 +216,7 @@ final class Push {
         if (!"update".equals(type)) {
             String h2 = head(title);
             java.util.Map<String, String> w = new java.util.HashMap<>();
-            w.put("type", type); w.put("title", ("on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);
+            w.put("type", type); w.put("title", ("on".equals(type) || "full".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);
             w.put("w_head", h2); w.put("c_soc", soc);
             w.put("w_note", card ? note.replaceAll(" · .*$", "") : (body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body));
             w.put("w_next", watchText("", r1, ""));
