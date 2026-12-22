@@ -62,7 +62,10 @@ public class SvetTile extends TileService {
 
     @Override protected ListenableFuture<ResourceBuilders.Resources> onTileResourcesRequest(RequestBuilders.ResourcesRequest req) {
         return CallbackToFutureAdapter.getFuture(done -> {
-            ResourceBuilders.Resources.Builder r = new ResourceBuilders.Resources.Builder().setVersion(RES);
+            ResourceBuilders.Resources.Builder r = new ResourceBuilders.Resources.Builder().setVersion(req.getVersion());
+            if (DAY_PNG != null) r.addIdToImageMapping("day", new ResourceBuilders.ImageResource.Builder()
+                    .setInlineResource(new ResourceBuilders.InlineImageResource.Builder().setData(DAY_PNG)
+                            .setWidthPx(DAY_W).setHeightPx(DAY_H).setFormat(ResourceBuilders.IMAGE_FORMAT_UNDEFINED).build()).build());
             int[] ids = {R.drawable.ic_cloud, R.drawable.ic_chip, R.drawable.ic_batt};
             String[] names = {"cloud", "chip", "batt"};
             for (int i = 0; i < 3; i++) r.addIdToImageMapping(names[i], new ResourceBuilders.ImageResource.Builder()
@@ -125,48 +128,25 @@ public class SvetTile extends TileService {
         boolean dk = known && !on && dtek != null;
         String du = dk ? hhmm(dtek.optString("until", null)) : null;
 
-        // ---- внешнее кольцо: сутки (0 ч сверху), отключения по графику, белая точка — сейчас ----
-        LayoutElementBuilders.Arc.Builder day = new LayoutElementBuilders.Arc.Builder()
-                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
-        float pos = 0;
-        if (dk && du != null) { // жёлтый отрезок от «сейчас» до обещанного времени
-            String[] x = du.split(":"); int e = Integer.parseInt(x[0]) * 60 + Integer.parseInt(x[1]); if (e <= nowMin) e += 1440;
-            day.addContent(gap(Math.max(0.5f, nowMin / 4f), DAY_T)).addContent(flat(Math.min(359, (e - nowMin) / 4f), AMBER, DAY_T));
-            pos = 1;
-        }
+        // ---- внешнее кольцо суток рисуем картинкой: подписи часов встают точно на любом экране ----
+        java.util.List<int[]> segs = new java.util.ArrayList<>(); // {начало, конец, цвет} в минутах
+        if (dk && du != null) { String[] x = du.split(":"); int e = Integer.parseInt(x[0]) * 60 + Integer.parseInt(x[1]); if (e <= nowMin) e += 1440; segs.add(new int[]{nowMin, e, AMBER}); }
         for (int i = 0; i < rows.length() && !dk; i++) {
             JSONObject r = rows.optJSONObject(i); if (r == null) continue;
             String st = r.optString("state");
-            float s0 = Math.max(pos, r.optInt("a") / 4f), s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
-            if (s1 - s0 < 0.5f) continue;
-            if (s0 - pos >= 0.5f) day.addContent(gap(s0 - pos, DAY_T));
-            day.addContent(flat(s1 - s0, st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE, DAY_T));
-            pos = s1;
+            segs.add(new int[]{r.optInt("a"), r.isNull("e") ? nowMin : r.optInt("e"), st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE});
         }
-        if (pos == 0) day.addContent(gap(1, DAY_T));
-        LayoutElementBuilders.Arc dot = new LayoutElementBuilders.Arc.Builder()
-                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(Math.max(0.5f, nowMin / 4f - 1f), DAY_T)).addContent(new LayoutElementBuilders.ArcLine.Builder()
-                        .setLength(DimensionBuilders.degrees(2)).setThickness(dp(DAY_T)).setColor(ColorBuilders.argb(WHITE))
-                        .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build())
-                        .build()).build();
-        // спокойный день (сегодня отключений нет): кольца суток нет вовсе, кольцо заряда тонкое по краю, всё крупнее
+        // спокойный день (сегодня отключений нет): кольца суток нет вовсе, всё крупнее
         boolean calm = !dk && rows.length() == 0 && !expanded;
         LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
-        if (!calm) { // кольцо суток чуть отступает от края — чтобы подписи часов не обрезались краем экрана
-            LayoutElementBuilders.Box.Builder dayBox = new LayoutElementBuilders.Box.Builder()
-                    .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                    .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(DAY_IN)).build())
-                    .addContent(arc(360, GRAY, DAY_T)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
-            for (int h = 0; h < 24; h += 3) dayBox.addContent(new LayoutElementBuilders.Arc.Builder()
-                    .setAnchorAngle(DimensionBuilders.degrees(h * 15)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
-                    .addContent(blackCap(h > 9 ? 9 : 7, DAY_T + 2)).build());
-            ring.addContent(dayBox.build());
-            for (int h = 0; h < 24; h += 3) ring.addContent(hourLabel(String.valueOf(h), h * 15, h % 6 == 0));
-        }
+        if (!calm) {
+            dayImage(c, segs, nowMin);
+            ring.addContent(new LayoutElementBuilders.Image.Builder().setResourceId("day")
+                    .setWidth(DimensionBuilders.dp(SW)).setHeight(DimensionBuilders.dp(SH)).build());
+        } else VER = RES;
 
         if (expanded) { // ---- развёрнутый график: только сутки и список ----
             LayoutElementBuilders.Column.Builder list = col();
@@ -245,22 +225,22 @@ public class SvetTile extends TileService {
         String head = !known ? "● свет ?" : on ? "● свет есть" : "● нет света";
         String dur = known && !d.isNull("since") ? since(now - d.optLong("since")) : "";
         if (full) { // заряжена — лаконично: статус, крупно 100 %, ближайшее отключение
-            mid.addContent(space(12)).addContent(text(head + (dur.isEmpty() ? "" : " · " + dur), 13, GREEN, true))
-               .addContent(space(2)).addContent(text(soc + "%", 44, WHITE, true));
+            mid.addContent(space(16)).addContent(text(head + (dur.isEmpty() ? "" : " · " + dur), 14, GREEN, true))
+               .addContent(space(2)).addContent(text(soc + "%", 50, WHITE, true));
             String[] nx = nxt != null ? new String[]{"отключат", hm(nxt.optInt("a"))}
                     : tom != null && tom.length() > 0 ? new String[]{"завтра", hm(tom.optJSONObject(0).optInt("a"))} : null;
             if (nx != null) mid.addContent(new LayoutElementBuilders.Row.Builder()
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM)
-                    .addContent(text(nx[0], 13, GREY, false)).addContent(hspace(6)).addContent(text(nx[1], 16, BLUE, true)).build());
+                    .addContent(text(nx[0], 13.5f, GREY, false)).addContent(hspace(6)).addContent(text(nx[1], 18, BLUE, true)).build());
             if (nx == null) mid.addContent(space(4));
-            mid.addContent(space(8));
+            mid.addContent(space(13));
         } else {
-            mid.addContent(space(11)).addContent(new LayoutElementBuilders.Row.Builder()
+            mid.addContent(space(15)).addContent(new LayoutElementBuilders.Row.Builder()
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                    .addContent(text(soc >= 0 ? soc + "%" : "–%", 37, soc < 0 ? DIM : low ? RED : WHITE, true))
+                    .addContent(text(soc >= 0 ? soc + "%" : "–%", 41, soc < 0 ? DIM : low ? RED : WHITE, true))
                     .addContent(hspace(6))
                     .addContent(new LayoutElementBuilders.Column.Builder().setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
-                            .addContent(text(head, 13, col, true)).addContent(text(dur, 17, WHITE, true)).build())
+                            .addContent(text(head, 14, col, true)).addContent(text(dur, 19, WHITE, true)).build())
                     .build());
             // левая колонка — батарея, правая — свет
             String l1, v1; int c1 = WHITE;
@@ -281,7 +261,7 @@ public class SvetTile extends TileService {
             mid.addContent(space(5)).addContent(divider(136)).addContent(space(4))
                .addContent(new LayoutElementBuilders.Row.Builder()
                     .addContent(cell(l1, v1, c1)).addContent(hspace(8)).addContent(cell(l2, v2, c2)).build())
-               .addContent(space(8));
+               .addContent(space(13));
         }
         // связь: облако SmartESS, плата у батареи, плата ↔ BMS
         JSONObject ln = d.optJSONObject("link");
@@ -297,7 +277,7 @@ public class SvetTile extends TileService {
         mid.addContent(icons.build());
 
         in.addContent(new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(calm ? 6 : 12)).build())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(calm ? 5 : 9)).build())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .addContent(mid.build()).build());
@@ -308,44 +288,42 @@ public class SvetTile extends TileService {
                         .setPackageName(c.getPackageName()).setClassName(AlertActivity.class.getName()).build()).build()).build());
     }
 
-    /** засечки каждый час на внешнем кольце (через 3 ч — толще); на 0/6/12/18 — подписи */
-    static LayoutElementBuilders.Arc hourTicks() {
-        LayoutElementBuilders.Arc.Builder a = new LayoutElementBuilders.Arc.Builder()
-                .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
-        float pos = 0;
-        for (int h = 1; h < 24; h++) {
-            if (h % 3 == 0) continue; // там подписи
-            float w = 0.6f, c = h * 15f - w / 2;
-            a.addContent(gap(c - pos, DAY_T)).addContent(blackCap(w, DAY_T));
-            pos = c + w;
+    static String VER = RES;           // версия ресурсов: меняется вместе с картинкой кольца
+    static byte[] DAY_PNG; static int DAY_W, DAY_H;
+
+    /** кольцо суток: серое кольцо, отключения, засечка каждый час, подписи 0, 3 … 21 в разрывах, белая чёрточка «сейчас» */
+    static void dayImage(Context c, java.util.List<int[]> segs, int nowMin) {
+        float dn = c.getResources().getDisplayMetrics().density;
+        int w = Math.round(SW * dn), h = Math.round(SH * dn);
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas cv = new android.graphics.Canvas(bm);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float u = dn * K, th = DAY_T * u, cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f - (DAY_IN + DAY_T / 2) * u;
+        android.graphics.RectF o = new android.graphics.RectF(cx - r, cy - r, cx + r, cy + r);
+        p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(th); p.setStrokeCap(android.graphics.Paint.Cap.BUTT);
+        p.setColor(GRAY); cv.drawArc(o, 0, 360, false, p);
+        for (int[] x : segs) if (x[1] > x[0]) { p.setColor(x[2]); cv.drawArc(o, -90 + x[0] / 4f, (x[1] - x[0]) / 4f, false, p); }
+        for (int hh = 0; hh < 24; hh++) {
+            double a = Math.toRadians(-90 + 15 * hh); float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a);
+            if (hh % 3 != 0) {
+                p.setStyle(android.graphics.Paint.Style.STROKE); p.setColor(0xFF000000); p.setStrokeWidth(1.1f * u);
+                cv.drawLine(cx + (r - th) * c1, cy + (r - th) * s1, cx + (r + th) * c1, cy + (r + th) * s1, p);
+            } else {
+                p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(0xFF000000);
+                cv.drawCircle(cx + r * c1, cy + r * s1, (hh > 9 ? 6.2f : 5.2f) * u, p);
+                p.setColor(hh % 6 == 0 ? 0xFFBDBDBD : 0xFF8A8A8A); p.setTextSize(8.5f * u); p.setTextAlign(android.graphics.Paint.Align.CENTER);
+                p.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+                android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
+                cv.drawText(String.valueOf(hh), cx + r * c1, cy + r * s1 - (fm.ascent + fm.descent) / 2, p);
+            }
         }
-        return a.build();
-    }
-    /** отрезок кольца суток с ровными концами: начало и конец точно по времени, без скруглений */
-    static LayoutElementBuilders.ArcLine flat(float deg, int color, float thick) {
-        return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
-                .setColor(ColorBuilders.argb(color))
-                .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
-    }
-    static LayoutElementBuilders.ArcLine blackCap(float deg, float thick) {
-        return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
-                .setColor(ColorBuilders.argb(0xFF000000))
-                .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
-    }
-    /** подпись часа точно на внешнем кольце: позиция считается от размера экрана */
-    static LayoutElementBuilders.Box hourLabel(String t, int deg, boolean main) {
-        float cx = SW / 2f, cy = SH / 2f, rr = SW / 2f - (DAY_IN + DAY_T / 2) * K, a = (float) Math.toRadians(deg - 90);
-        float bw = 18 * K, bh = 13 * K, x = cx + rr * (float) Math.cos(a) - bw / 2, y = cy + rr * (float) Math.sin(a) - bh / 2;
-        LayoutElementBuilders.Box cell = new LayoutElementBuilders.Box.Builder()
-                .setWidth(DimensionBuilders.dp(bw)).setHeight(DimensionBuilders.dp(bh))
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(text(t, main ? 9 : 8, main ? 0xFFBDBDBD : 0xFF8A8A8A, true)).build();
-        return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START).setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_TOP)
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(new ModifiersBuilders.Padding.Builder()
-                        .setStart(DimensionBuilders.dp(Math.max(0, x))).setTop(DimensionBuilders.dp(Math.max(0, y))).build()).build())
-                .addContent(cell).build();
+        double a = Math.toRadians(-90 + nowMin / 4.0); float c1 = (float) Math.cos(a), s1 = (float) Math.sin(a);
+        p.setStyle(android.graphics.Paint.Style.STROKE); p.setColor(WHITE); p.setStrokeWidth(2.6f * u);
+        cv.drawLine(cx + (r - th) * c1, cy + (r - th) * s1, cx + (r + th) * c1, cy + (r + th) * s1, p);
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        bm.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bo);
+        DAY_PNG = bo.toByteArray(); DAY_W = w; DAY_H = h;
+        VER = RES + "-" + Integer.toHexString(java.util.Arrays.hashCode(DAY_PNG));
     }
 
     static TileBuilders.Tile build(LayoutElementBuilders.LayoutElement content, ModifiersBuilders.Clickable click) {
@@ -353,7 +331,7 @@ public class SvetTile extends TileService {
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setModifiers(new ModifiersBuilders.Modifiers.Builder().setClickable(click).build())
                 .addContent(content).build();
-        return new TileBuilders.Tile.Builder().setResourcesVersion(RES)
+        return new TileBuilders.Tile.Builder().setResourcesVersion(VER)
                 .setFreshnessIntervalMillis(10 * 60 * 1000)
                 .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(root)).build();
     }
@@ -371,8 +349,8 @@ public class SvetTile extends TileService {
         return new LayoutElementBuilders.Column.Builder().setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER);
     }
     static LayoutElementBuilders.Column cell(String label, String value, int color) {
-        return col().setWidth(dp(68))
-                .addContent(text(label, 13, GREY, false)).addContent(text(value, 16, color, true)).build();
+        return col().setWidth(dp(74))
+                .addContent(text(label, 13.5f, GREY, false)).addContent(text(value, 18, color, true)).build();
     }
     static LayoutElementBuilders.Box divider(int dp) {
         return new LayoutElementBuilders.Box.Builder().setWidth(dp(dp)).setHeight(dp(1))
