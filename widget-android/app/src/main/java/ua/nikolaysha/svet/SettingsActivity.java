@@ -162,6 +162,14 @@ public class SettingsActivity extends Activity {
         col.addView(test, new LinearLayout.LayoutParams(-1, -2));
         col.addView(text("Чтобы о свете и графике не приходило дважды: в боте «Открыть» → «Оповещения» выключи «Свет пропал / появился» и «График ДТЭК». Бот останется запасным каналом.", 13, false));
 
+        // часы: что подключено и видно ли там «Светлячок»
+        col.addView(head("Часы"));
+        TextView wInfo = text("Нажми «Проверить часы»", 13, false);
+        col.addView(wInfo);
+        Button wBtn = new Button(this); wBtn.setText("Проверить часы"); wBtn.setAllCaps(false);
+        wBtn.setOnClickListener(x -> { wInfo.setText("Проверяю…"); new Thread(() -> { String r = Watch.diag(this); runOnUiThread(() -> wInfo.setText(r)); }).start(); });
+        col.addView(wBtn, new LinearLayout.LayoutParams(-1, -2));
+
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF0F2233);
         sv.addView(col);
