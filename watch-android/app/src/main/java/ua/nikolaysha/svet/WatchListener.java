@@ -24,6 +24,7 @@ public class WatchListener extends WearableListenerService {
         String json = new String(e.getData(), StandardCharsets.UTF_8);
         getSharedPreferences("w", 0).edit().putString("last", json).putLong("at", System.currentTimeMillis()).apply();
         try { show(this, new JSONObject(json)); } catch (Exception ignored) {}
+        SvetTile.refresh(this); // плитка — сразу свежие данные
     }
 
     static int color(String type) {

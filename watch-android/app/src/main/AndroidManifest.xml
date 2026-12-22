@@ -3,6 +3,7 @@
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Светлячок" android:icon="@drawable/ic_app" android:allowBackup="true"
         android:theme="@android:style/Theme.DeviceDefault">
         <!-- работает в паре с телефоном -->
@@ -24,6 +25,14 @@
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/svet" />
             </intent-filter>
+        </service>
+        <!-- плитка: заряд, свет, на сколько хватит, когда включат -->
+        <service android:name=".SvetTile" android:exported="true" android:label="Светлячок"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/ic_app" />
         </service>
     </application>
 </manifest>
