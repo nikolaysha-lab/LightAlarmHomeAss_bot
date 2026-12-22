@@ -365,7 +365,7 @@ async function handleBms(request, env) {
       await tgSendAll(env, socText, lvl > 20 ? NIGHT_SILENT : undefined, undefined, "soc");
       const sl = plainLines(socText);
       await pushSend(env, lvl <= 10 ? "critical" : "battery", (lvl <= 10 ? "‼️ " : "🟠 ") + sl[0].replace(/^[🪫🔋‼️\s]+/u, ""), sl.slice(1).join("\n"),
-        pushCard({ ...b, fresh: true }, lh && st.grid_on === false ? plainLines(lh)[0].replace(/^.*?·\s*/, "без света ") : "", pl));
+        pushCard({ ...b, fresh: true }, st.grid_on === false && st.since ? "без света " + hClock(now - st.since) : "", pl));
     }
     // начало заряда: запоминаем, с какого % и когда начали (сбрасываем, если батарея снова пошла в разряд)
     if (b.current > 0.5 && !alerts.cs && soc < 100) { alerts.cs = { soc, at: now, wh: st.tot_in || 0 }; changed = true; }
@@ -482,6 +482,11 @@ async function checkBmsLink(env) {
 
 // ---------- форматирование ----------
 const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Длительность часами через двоеточие: 6:05 (больше суток — тоже в часах: 27:40) */
+function hClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  return `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, "0")}`;
+}
 function fmtDuration(sec) {
   sec = Math.max(0, Math.floor(sec));
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
