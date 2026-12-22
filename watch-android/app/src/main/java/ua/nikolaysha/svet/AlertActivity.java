@@ -44,8 +44,9 @@ public class AlertActivity extends Activity {
             if (t == null || t.isEmpty()) return;
             p.setStyle(Paint.Style.FILL); p.setColor(color); p.setTextSize(size); p.setTextAlign(Paint.Align.CENTER);
             p.setTypeface(Typeface.create(Typeface.DEFAULT, bold ? Typeface.BOLD : Typeface.NORMAL));
-            float max = getWidth() * 0.78f; // по краям круглого экрана места меньше — ужимаем длинные строки
-            while (p.measureText(t) > max && p.getTextSize() > size * 0.7f) p.setTextSize(p.getTextSize() - 1);
+            float R = getWidth() / 2f, dy = Math.abs(y - p.getTextSize() * 0.35f - getHeight() / 2f);
+            float max = 2f * (float) Math.sqrt(Math.max(0, R * R - dy * dy)) * 0.8f; // ширина круга на этой высоте
+            while (p.measureText(t) > max && p.getTextSize() > size * 0.6f) p.setTextSize(p.getTextSize() - 1);
             cv.drawText(t, x, y, p);
         }
 
@@ -63,6 +64,22 @@ public class AlertActivity extends Activity {
             if (soc > 0) { p.setColor(col); cv.drawArc(o, -90, 3.6f * Math.min(100, soc), false, p); }
             String head = d.optString("w_head");
             text(cv, "● " + head, cx, cy - h * 0.2f, w * 0.068f, col, true);
+            String lines = d.optString("w_lines");
+            if (soc < 0 && !lines.isEmpty()) { // график ДТЭК: полное синее кольцо и список отключений
+                p.setStyle(Paint.Style.STROKE); p.setColor(col); cv.drawArc(o, 0, 360, false, p);
+                text(cv, head.replace("Появился график", "График"), cx, cy - h * 0.22f, w * 0.07f, col, true);
+                String[] L = lines.split("\n");
+                float y = cy - h * 0.12f;
+                for (int i = 0; i < L.length && i < 5; i++) {
+                    String t = L[i].replaceAll("^[^\\p{L}\\p{N}]+", "").replace("  ", " ");
+                    if (i > 0) t = t.replaceAll(" · .*$", ""); // на часах только время отключения
+                    boolean first = i == 0;
+                    text(cv, t, cx, y, w * (first ? 0.056f : 0.07f), first ? 0xFFBBBBBB : 0xFFFFFFFF, !first);
+                    y += h * (first ? 0.11f : 0.095f);
+                }
+                if (L.length > 5) text(cv, "ещё " + (L.length - 5) + " — в телефоне", cx, y, w * 0.05f, 0xFF888888, false);
+                return;
+            }
             if (soc >= 0) {
                 text(cv, soc + "%", cx, cy + w * 0.07f, w * 0.22f, 0xFFFFFFFF, true);
                 text(cv, d.optString("w_note"), cx, cy + h * 0.15f, w * 0.06f, 0xFFBBBBBB, false);

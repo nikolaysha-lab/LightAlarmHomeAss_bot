@@ -220,6 +220,7 @@ final class Push {
             w.put("w_note", card ? note.replaceAll(" · .*$", "") : (body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body));
             w.put("w_next", watchText("", r1, ""));
             w.put("w_was", right);
+            w.put("w_lines", card ? "" : body); // график: «Завтра · без света 5 ч» и строки отключений
             w.put("w_text", card ? watchText(note, r1, right) : body);
             Watch.send(c, new org.json.JSONObject(w).toString());
         }
