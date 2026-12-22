@@ -34,6 +34,7 @@ public class SvetTile extends TileService {
     static final String RES = "2";
     /** масштаб под экран: всё рассчитано на Galaxy Watch6 44 мм; меньшие часы — пропорционально меньше */
     static float K = 1f;
+    static float SW = 227, SH = 227; // размер экрана, dp
     static final float BASE_DP = 221f; // подобрано по фото с Watch6 44 мм: так плитка совпадает с макетом
     static DimensionBuilders.DpProp dp(float v) { return DimensionBuilders.dp(v * K); }
     static final String URL_DATA = "https://power-watch.nikolaysha.workers.dev/widget";
@@ -49,6 +50,7 @@ public class SvetTile extends TileService {
                 JSONObject d = load(this);
                 String last = req.getCurrentState().getLastClickableId();
                 int w = req.getDeviceConfiguration().getScreenWidthDp();
+                if (w > 0) { SW = w; SH = req.getDeviceConfiguration().getScreenHeightDp() > 0 ? req.getDeviceConfiguration().getScreenHeightDp() : w; }
                 K = w > 0 ? Math.max(0.75f, Math.min(1.25f, w / BASE_DP)) : 1f;
                 try { done.set(tile(this, d, "sched".equals(last))); } catch (Exception e) { done.setException(e); }
             }).start();
@@ -144,15 +146,13 @@ public class SvetTile extends TileService {
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .addContent(arc(360, GRAY, 5)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
-        // подписи 0 / 6 / 12 / 18 в разрывах внешнего кольца
-        int[] at = {0, 90, 180, 270};
-        for (int a : at) ring.addContent(new LayoutElementBuilders.Arc.Builder()
-                .setAnchorAngle(DimensionBuilders.degrees(a)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
-                .addContent(blackCap(9, 9)).build());
-        ring.addContent(hourLabel("0", LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER, LayoutElementBuilders.VERTICAL_ALIGN_TOP))
-            .addContent(hourLabel("6", LayoutElementBuilders.HORIZONTAL_ALIGN_END, LayoutElementBuilders.VERTICAL_ALIGN_CENTER))
-            .addContent(hourLabel("12", LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER, LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM))
-            .addContent(hourLabel("18", LayoutElementBuilders.HORIZONTAL_ALIGN_START, LayoutElementBuilders.VERTICAL_ALIGN_CENTER));
+        // подписи через 3 ч (0, 3 … 21) в разрывах внешнего кольца
+        for (int h = 0; h < 24; h += 3) {
+            ring.addContent(new LayoutElementBuilders.Arc.Builder()
+                    .setAnchorAngle(DimensionBuilders.degrees(h * 15)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
+                    .addContent(blackCap(h > 9 ? 10 : 8, 9)).build());
+            ring.addContent(hourLabel(String.valueOf(h), h * 15, h % 6 == 0));
+        }
 
         if (expanded) { // ---- развёрнутый график: только сутки и список ----
             LayoutElementBuilders.Column.Builder list = col();
@@ -298,8 +298,8 @@ public class SvetTile extends TileService {
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START);
         float pos = 0;
         for (int h = 1; h < 24; h++) {
-            if (h % 6 == 0) continue;
-            float w = h % 3 == 0 ? 0.9f : 0.55f, c = h * 15f - w / 2;
+            if (h % 3 == 0) continue; // там подписи
+            float w = 0.6f, c = h * 15f - w / 2;
             a.addContent(gap(c - pos, 5)).addContent(blackCap(w, 5));
             pos = c + w;
         }
@@ -316,11 +316,20 @@ public class SvetTile extends TileService {
                 .setColor(ColorBuilders.argb(0xFF000000))
                 .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
     }
-    static LayoutElementBuilders.Box hourLabel(String t, int h, int v) {
+    /** подпись часа точно на внешнем кольце: позиция считается от размера экрана */
+    static LayoutElementBuilders.Box hourLabel(String t, int deg, boolean main) {
+        float cx = SW / 2f, cy = SH / 2f, rr = SW / 2f - 2.5f * K, a = (float) Math.toRadians(deg - 90);
+        float bw = 18 * K, bh = 13 * K, x = cx + rr * (float) Math.cos(a) - bw / 2, y = cy + rr * (float) Math.sin(a) - bh / 2;
+        LayoutElementBuilders.Box cell = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.dp(bw)).setHeight(DimensionBuilders.dp(bh))
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .addContent(text(t, main ? 9 : 8, main ? 0xFFBDBDBD : 0xFF8A8A8A, true)).build();
         return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setHorizontalAlignment(h).setVerticalAlignment(v)
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(0)).build())
-                .addContent(text(t, 9, 0xFF9A9A9A, true)).build();
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START).setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_TOP)
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(new ModifiersBuilders.Padding.Builder()
+                        .setStart(DimensionBuilders.dp(Math.max(0, x))).setTop(DimensionBuilders.dp(Math.max(0, y))).build()).build())
+                .addContent(cell).build();
     }
 
     static TileBuilders.Tile build(LayoutElementBuilders.LayoutElement content, ModifiersBuilders.Clickable click) {
