@@ -631,6 +631,20 @@ async function appRelease(env) {
   await tgSendAll(env, `📲 <b>Виджет «Свет дома» обновился</b> — версия 1.${m[2]}\nОткрой ссылку на телефоне и поставь поверх старой — виджеты и настройки останутся.`,
     SILENT, { inline_keyboard: [[{ text: "⬇️ Скачать APK", url: APK_URL }]] });
 }
+// новая сборка для часов (релизы watch-vN не «последние») — по ленте релизов, ссылка в бот
+async function watchRelease(env) {
+  const r = await fetch("https://github.com/nikolaysha-lab/LightAlarmHomeAss_bot/releases.atom", { headers: { "user-agent": "power-watch" } });
+  if (!r.ok) return;
+  const n = Math.max(0, ...[...(await r.text()).matchAll(/\/tag\/watch-v(\d+)/g)].map(x => Number(x[1])));
+  if (!n) return;
+  const last = Number(await env.STATE.get("watch_tag") || 0);
+  if (n <= last) return;
+  await env.STATE.put("watch_tag", String(n));
+  if (!last) return; // первый запуск — просто запоминаем
+  const url = `https://github.com/nikolaysha-lab/LightAlarmHomeAss_bot/releases/download/watch-v${n}/svet-watch.apk`;
+  await tgSendAll(env, `⌚ <b>«Светлячок» для часов обновился</b> — версия w1.${n}\nСкачай на телефоне и поставь на часы через WearLoad.`,
+    SILENT, { inline_keyboard: [[{ text: "⬇️ Скачать для часов", url }]] });
+}
 async function webhookSecret(env) { return (await sha1("pw-" + env.TG_TOKEN)).slice(0, 32); }
 async function ensureWebhook(env) {
   if (!env.WORKER_URL) return;
@@ -1311,6 +1325,7 @@ export default {
       try { await deferSends(env, checkBmsLink); } catch (e) { console.log("bms link: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 0) try { await deferSends(env, dtekCheck); } catch (e) { console.log("dtek: " + e.message); }
       if (new Date().getUTCMinutes() % 10 === 5) try { await deferSends(env, appRelease); } catch (e) { console.log("apk: " + e.message); }
+      if (new Date().getUTCMinutes() % 10 === 6) try { await deferSends(env, watchRelease); } catch (e) { console.log("watch apk: " + e.message); }
       try { if (kyivTime().startsWith("10:")) await healthDaily(env); } catch (e) { console.log("health: " + e.message); }
       // сторожевой пинг (Healthchecks.io): если бот перестанет работать, сервис сам пришлёт тревогу в Telegram
       if (env.HC_URL) try { await fetch(env.HC_URL); } catch (e) { console.log("hc: " + e.message); }
