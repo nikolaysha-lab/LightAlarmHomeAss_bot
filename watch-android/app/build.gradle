@@ -19,7 +19,9 @@ android {
             keyPassword "svetdoma"
         }
     }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+    // сжатие: по Bluetooth на часы файл идёт заметно быстрее
+    buildTypes { release { minifyEnabled true; shrinkResources true; signingConfig signingConfigs.release
+        proguardFiles getDefaultProguardFile("proguard-android-optimize.txt") } }
 }
 dependencies {
     implementation "com.google.android.gms:play-services-wearable:18.2.0"
@@ -27,5 +29,4 @@ dependencies {
     implementation "androidx.wear.tiles:tiles:1.4.1"
     implementation "androidx.wear.protolayout:protolayout:1.2.1"
     implementation "androidx.concurrent:concurrent-futures:1.2.0"
-    implementation "com.google.guava:guava:33.3.1-android"
 }
