@@ -117,8 +117,8 @@ public class SvetTile extends TileService {
             float s0 = r.optInt("a") / 4f, s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
             s0 = Math.max(s0, cur); if (s1 - s0 < 0.5f) continue;
             if (s0 - cur >= 0.5f) day.addContent(gap(s0 - cur, 5));
-            int c = st.equals("now") || st.equals("next") ? BLUE : st.equals("done") ? 0xFF2F5F8F : 0xFF24384C;
-            day.addContent(line(s1 - s0, c, 5));
+            int sc = st.equals("now") || st.equals("next") ? BLUE : st.equals("done") ? 0xFF2F5F8F : 0xFF24384C;
+            day.addContent(line(s1 - s0, sc, 5));
             cur = s1;
         }
         if (cur == 0) day.addContent(gap(1, 5)); // пустая дуга не нужна, но и пустой Arc — тоже
@@ -142,13 +142,25 @@ public class SvetTile extends TileService {
                 .addContent(gap(106, 8)).addContent(line(2, 0xFF000000, 8))
                 .build());
 
+        // как главный экран мини-приложения: статус света, крупный заряд, на сколько хватит, график, связь
         LayoutElementBuilders.Column.Builder mid = new LayoutElementBuilders.Column.Builder()
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .addContent(text("● " + head, 13, col, true))
-                .addContent(text(soc >= 0 ? soc + "%" : "–", 40, 0xFFFFFFFF, true));
-        if (!note.isEmpty()) mid.addContent(text(note + watts, 12, 0xFFBBBBBB, false));
-        if (!next.isEmpty()) mid.addContent(space(2)).addContent(text(next, 13, 0xFFFFFFFF, false));
-        if (!tomL.isEmpty()) mid.addContent(text(tomL, 11, 0xFF888888, false));
+                .addContent(text("● " + head, 12, col, true))
+                .addContent(text(soc >= 0 ? soc + "%" : "–", 34, 0xFFFFFFFF, true));
+        if (!note.isEmpty()) mid.addContent(text(note + watts, 11, 0xFFBBBBBB, false));
+        if (!next.isEmpty()) mid.addContent(space(3)).addContent(text(next, 12, 0xFFFFFFFF, false));
+        if (!tomL.isEmpty()) mid.addContent(text(tomL, 10, 0xFF888888, false));
+        JSONObject ln = d.optJSONObject("link");
+        if (ln != null) {
+            LayoutElementBuilders.Row.Builder dots = new LayoutElementBuilders.Row.Builder();
+            String[][] L = {{"cloud", "облако"}, {"board", "плата"}, {"bms", "BMS"}};
+            for (int i = 0; i < L.length; i++) {
+                if (i > 0) dots.addContent(new LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(5)).build());
+                dots.addContent(text("●", 9, ln.optBoolean(L[i][0]) ? GREEN : RED, false));
+                dots.addContent(text(" " + L[i][1], 9, 0xFF888888, false));
+            }
+            mid.addContent(space(3)).addContent(dots.build());
+        }
         inner.addContent(mid.build());
 
         LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
