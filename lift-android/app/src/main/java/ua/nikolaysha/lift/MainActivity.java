@@ -63,7 +63,10 @@ public class MainActivity extends Activity {
         head.setText(fresh ? Lift.title(s) : "Всё спокойно");
         sub.setText(fresh ? Lift.text(s) : "Если свет соберутся выключить — предупрежу за 10 минут.");
         String err = Lift.p(this).getString("err", "");
-        status.setText(!err.isEmpty() ? "⚠️ " + err : Lift.p(this).getLong("reg", 0) > 0 ? "● на связи с ботом" : "подключаюсь к боту…");
+        boolean ok = err.isEmpty() && Lift.p(this).getLong("reg", 0) > 0;
+        android.text.SpannableString st = new android.text.SpannableString(!err.isEmpty() ? "⚠️ " + err : ok ? "● на связи с ботом" : "подключаюсь к боту…");
+        if (ok) st.setSpan(new android.text.style.ForegroundColorSpan(0xFF3ECF7A), 0, 1, 0); // зелёная точка — связь есть
+        status.setText(st);
     }
 
     private TextView text(float sp, int color, boolean bold) {
