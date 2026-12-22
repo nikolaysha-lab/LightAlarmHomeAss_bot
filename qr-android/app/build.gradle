@@ -22,4 +22,6 @@ android {
 dependencies {
     // распознавание и построение QR (чистая Java, без Google Play)
     implementation "com.google.zxing:core:3.5.3"
+    // отправка кода на часы (приложение «Мой QR» для Galaxy Watch)
+    implementation "com.google.android.gms:play-services-wearable:18.2.0"
 }

@@ -1,0 +1,26 @@
+plugins { id "com.android.application" }
+// «Мой QR» на часах. Тот же applicationId и подпись, что у «Моего QR» на телефоне — иначе код с телефона не приедет.
+android {
+    namespace "ua.nikolaysha.qr"
+    compileSdk 34
+    defaultConfig {
+        applicationId "ua.nikolaysha.qr"
+        minSdk 30
+        targetSdk 34
+        versionCode System.getenv("GITHUB_RUN_NUMBER")?.toInteger() ?: 1
+        versionName "w1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+    }
+    signingConfigs {
+        release {
+            storeFile file("../../qr-android/app/qr.keystore")
+            storePassword "moyqr2024"
+            keyAlias "qr"
+            keyPassword "moyqr2024"
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+}
+dependencies {
+    implementation "com.google.zxing:core:3.5.3"
+    implementation "com.google.android.gms:play-services-wearable:18.2.0"
+}

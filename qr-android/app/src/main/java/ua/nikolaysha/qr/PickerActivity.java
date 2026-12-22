@@ -95,6 +95,7 @@ public class PickerActivity extends Activity {
         String what = own ? "Код: " + shorten(t) : "Сейчас встроенный код";
         info.setText(msg != null ? msg + "\n" + what : what);
         QrWidget.renderAll(this);
+        QrSync.push(this); // тот же код — на часы
     }
 
     private static String shorten(String s) { return s.length() > 60 ? s.substring(0, 57) + "…" : s; }
