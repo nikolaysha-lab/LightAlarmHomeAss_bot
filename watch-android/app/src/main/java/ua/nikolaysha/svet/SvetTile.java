@@ -32,6 +32,10 @@ import java.util.TimeZone;
  *  Данные — те же, что у виджета на телефоне (/widget); обновляется раз в 10 минут и сразу при каждом событии с телефона. */
 public class SvetTile extends TileService {
     static final String RES = "2";
+    /** масштаб под экран: всё рассчитано на Galaxy Watch6 44 мм; меньшие часы — пропорционально меньше */
+    static float K = 1f;
+    static final float BASE_DP = 240f;
+    static DimensionBuilders.DpProp dp(float v) { return DimensionBuilders.dp(v * K); }
     static final String URL_DATA = "https://power-watch.nikolaysha.workers.dev/widget";
     static final int GREEN = 0xFF3ECF7A, RED = 0xFFFF5A5F, AMBER = 0xFFFFB547, BLUE = 0xFF4AA3FF, GRAY = 0xFF2A2A2A;
 
@@ -44,6 +48,8 @@ public class SvetTile extends TileService {
             new Thread(() -> {
                 JSONObject d = load(this);
                 String last = req.getCurrentState().getLastClickableId();
+                int w = req.getDeviceConfiguration().getScreenWidthDp();
+                K = w > 0 ? Math.max(0.75f, Math.min(1.25f, w / BASE_DP)) : 1f;
                 try { done.set(tile(this, d, "sched".equals(last))); } catch (Exception e) { done.setException(e); }
             }).start();
             return "svet-tile";
@@ -129,7 +135,7 @@ public class SvetTile extends TileService {
         if (pos == 0) day.addContent(gap(1, 5));
         LayoutElementBuilders.Arc dot = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(Math.max(0.5f, nowMin / 4f - 2), 9)).addContent(line(4, WHITE, 9)).build();
+                .addContent(gap(Math.max(0.5f, nowMin / 4f - 1.25f), 5)).addContent(line(2.5f, WHITE, 5)).build();
         LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -174,24 +180,35 @@ public class SvetTile extends TileService {
         // ---- плашка: подпись над ней и отключения сегодня; тап — развернуть график ----
         String pl = "сегодня"; int plc = GREY;
         if (known && !on && cur == null) {
-            if (dtek != null) { pl = dtek.optString("kind", "авария") + " · ДТЭК"; plc = AMBER; }
+            if (dtek != null) { pl = dtek.optString("kind", "авария"); plc = AMBER; }
             else { pl = "вне графика"; plc = RED; }
         }
         LayoutElementBuilders.Row.Builder slots = new LayoutElementBuilders.Row.Builder();
-        int shown = 0, startI = Math.max(0, rows.length() - 3);
-        for (int i = startI; i < rows.length(); i++) {
-            JSONObject r = rows.optJSONObject(i); String st = r.optString("state");
+        java.util.List<JSONObject> up = new java.util.ArrayList<>(), past = new java.util.ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) { JSONObject r = rows.optJSONObject(i); if (r == null) continue;
+            String st = r.optString("state"); (st.equals("now") || st.equals("next") ? up : past).add(r); }
+        java.util.List<JSONObject> pick = new java.util.ArrayList<>(up.subList(0, Math.min(3, up.size())));
+        boolean longOne = false; for (JSONObject r : pick) if (r.optInt("a") % 60 != 0 || (!r.isNull("e") && r.optInt("e") % 60 != 0)) longOne = true;
+        int room = (longOne ? 2 : 3) - pick.size();
+        for (int i = past.size() - 1; i >= 0 && room > 0; i--, room--) pick.add(0, past.get(i));
+        while (pick.size() > (longOne ? 2 : 3)) pick.remove(pick.size() - 1);
+        int shown = 0;
+        for (JSONObject r : pick) {
+            String st = r.optString("state"); boolean done = !(st.equals("now") || st.equals("next"));
+            int a0 = r.optInt("a"), e0 = r.isNull("e") ? nowMin : r.optInt("e");
+            String t = done || (a0 % 60 == 0 && e0 % 60 == 0)
+                    ? String.format(Locale.ROOT, "%02d–%02d", Math.round(a0 / 60f) % 24, Math.round(e0 / 60f) == 24 ? 24 : Math.round(e0 / 60f) % 24)
+                    : hm(a0) + "–" + (e0 >= 1440 ? "24:00" : hm(e0));
             if (shown++ > 0) slots.addContent(hspace(9));
-            slots.addContent(text(span(r.optInt("a"), r.isNull("e") ? nowMin : r.optInt("e")), 13,
-                    st.equals("now") ? BLUE : st.equals("next") ? WHITE : DIM, true));
+            slots.addContent(text(t, 12, st.equals("now") ? BLUE : st.equals("next") ? WHITE : DIM, true));
         }
-        if (shown == 0) slots.addContent(text("без отключений", 13, GREEN, true));
+        if (shown == 0) slots.addContent(text("без отключений", 12, GREEN, true));
         LayoutElementBuilders.Box plaque = new LayoutElementBuilders.Box.Builder()
                 .setModifiers(new ModifiersBuilders.Modifiers.Builder()
                         .setBackground(new ModifiersBuilders.Background.Builder().setColor(ColorBuilders.argb(PLAQUE))
-                                .setCorner(new ModifiersBuilders.Corner.Builder().setRadius(DimensionBuilders.dp(12)).build()).build())
-                        .setPadding(new ModifiersBuilders.Padding.Builder().setStart(DimensionBuilders.dp(11)).setEnd(DimensionBuilders.dp(11))
-                                .setTop(DimensionBuilders.dp(3)).setBottom(DimensionBuilders.dp(4)).build())
+                                .setCorner(new ModifiersBuilders.Corner.Builder().setRadius(dp(12)).build()).build())
+                        .setPadding(new ModifiersBuilders.Padding.Builder().setStart(dp(11)).setEnd(dp(11))
+                                .setTop(dp(3)).setBottom(dp(4)).build())
                         .setClickable(clickLoad("sched")).build())
                 .addContent(slots.build()).build();
 
@@ -201,18 +218,19 @@ public class SvetTile extends TileService {
         String head = !known ? "● свет ?" : on ? "● свет есть" : "● нет света";
         String dur = known && !d.isNull("since") ? since(now - d.optLong("since")) : "";
         if (full) { // заряжена — лаконично: статус, крупно 100 %, ближайшее отключение
-            mid.addContent(space(9)).addContent(text(head + (dur.isEmpty() ? "" : " · " + dur), 13, GREEN, true))
-               .addContent(space(1)).addContent(text(soc + "%", 40, WHITE, true));
+            mid.addContent(space(12)).addContent(text(head + (dur.isEmpty() ? "" : " · " + dur), 13, GREEN, true))
+               .addContent(space(2)).addContent(text(soc + "%", 44, WHITE, true));
             String[] nx = nxt != null ? new String[]{"отключат", hm(nxt.optInt("a"))}
                     : tom != null && tom.length() > 0 ? new String[]{"завтра", hm(tom.optJSONObject(0).optInt("a"))} : null;
             if (nx != null) mid.addContent(new LayoutElementBuilders.Row.Builder()
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_BOTTOM)
                     .addContent(text(nx[0], 13, GREY, false)).addContent(hspace(6)).addContent(text(nx[1], 16, BLUE, true)).build());
-            mid.addContent(space(5));
+            if (nx == null) mid.addContent(space(4));
+            mid.addContent(space(8));
         } else {
-            mid.addContent(space(6)).addContent(new LayoutElementBuilders.Row.Builder()
+            mid.addContent(space(11)).addContent(new LayoutElementBuilders.Row.Builder()
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                    .addContent(text(soc >= 0 ? soc + "%" : "–%", 34, soc < 0 ? DIM : low ? RED : WHITE, true))
+                    .addContent(text(soc >= 0 ? soc + "%" : "–%", 37, soc < 0 ? DIM : low ? RED : WHITE, true))
                     .addContent(hspace(6))
                     .addContent(new LayoutElementBuilders.Column.Builder().setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_START)
                             .addContent(text(head, 13, col, true)).addContent(text(dur, 17, WHITE, true)).build())
@@ -235,17 +253,17 @@ public class SvetTile extends TileService {
             mid.addContent(space(5)).addContent(divider(136)).addContent(space(4))
                .addContent(new LayoutElementBuilders.Row.Builder()
                     .addContent(cell(l1, v1, c1)).addContent(hspace(8)).addContent(cell(l2, v2, c2)).build())
-               .addContent(space(3));
+               .addContent(space(8));
         }
         // связь: облако SmartESS, плата у батареи, плата ↔ BMS
         JSONObject ln = d.optJSONObject("link");
         LayoutElementBuilders.Row.Builder icons = new LayoutElementBuilders.Row.Builder();
         String[][] L = {{"cloud", "cloud"}, {"board", "chip"}, {"bms", "batt"}};
         for (int i = 0; i < 3; i++) {
-            if (i > 0) icons.addContent(hspace(15));
+            if (i > 0) icons.addContent(hspace(12));
             boolean ok = ln == null || ln.optBoolean(L[i][0], true);
             icons.addContent(new LayoutElementBuilders.Image.Builder().setResourceId(L[i][1])
-                    .setWidth(DimensionBuilders.dp(14)).setHeight(DimensionBuilders.dp(14))
+                    .setWidth(dp(14)).setHeight(dp(14))
                     .setColorFilter(new LayoutElementBuilders.ColorFilter.Builder().setTint(ColorBuilders.argb(ok ? GREEN : RED)).build()).build());
         }
         mid.addContent(icons.build());
@@ -280,20 +298,20 @@ public class SvetTile extends TileService {
     static ModifiersBuilders.Clickable clickLoad(String id) {
         return new ModifiersBuilders.Clickable.Builder().setId(id).setOnClick(new ActionBuilders.LoadAction.Builder().build()).build();
     }
-    static ModifiersBuilders.Padding pad(int dp) { return new ModifiersBuilders.Padding.Builder().setAll(DimensionBuilders.dp(dp)).build(); }
+    static ModifiersBuilders.Padding pad(int dp) { return new ModifiersBuilders.Padding.Builder().setAll(dp(dp)).build(); }
     static LayoutElementBuilders.Column.Builder col() {
         return new LayoutElementBuilders.Column.Builder().setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER);
     }
     static LayoutElementBuilders.Column cell(String label, String value, int color) {
-        return col().setWidth(DimensionBuilders.dp(68))
+        return col().setWidth(dp(68))
                 .addContent(text(label, 13, GREY, false)).addContent(text(value, 16, color, true)).build();
     }
     static LayoutElementBuilders.Box divider(int dp) {
-        return new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.dp(dp)).setHeight(DimensionBuilders.dp(1))
+        return new LayoutElementBuilders.Box.Builder().setWidth(dp(dp)).setHeight(dp(1))
                 .setModifiers(new ModifiersBuilders.Modifiers.Builder().setBackground(new ModifiersBuilders.Background.Builder()
                         .setColor(ColorBuilders.argb(LINE)).build()).build()).build();
     }
-    static LayoutElementBuilders.Spacer hspace(int dp) { return new LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(dp)).build(); }
+    static LayoutElementBuilders.Spacer hspace(int dp) { return new LayoutElementBuilders.Spacer.Builder().setWidth(dp(dp)).build(); }
 
     static LayoutElementBuilders.Arc arc(float deg, int color) { return arc(deg, color, 8); }
     static LayoutElementBuilders.Arc arc(float deg, int color, int dp) {
@@ -303,20 +321,20 @@ public class SvetTile extends TileService {
     }
     static LayoutElementBuilders.ArcLine line(float deg, int color, int dp) {
         return new LayoutElementBuilders.ArcLine.Builder()
-                .setLength(DimensionBuilders.degrees(deg)).setThickness(DimensionBuilders.dp(dp))
+                .setLength(DimensionBuilders.degrees(deg)).setThickness(dp(dp))
                 .setColor(ColorBuilders.argb(color)).build();
     }
     static LayoutElementBuilders.ArcSpacer gap(float deg, int dp) {
         return new LayoutElementBuilders.ArcSpacer.Builder()
-                .setLength(DimensionBuilders.degrees(deg)).setThickness(DimensionBuilders.dp(dp)).build();
+                .setLength(DimensionBuilders.degrees(deg)).setThickness(dp(dp)).build();
     }
     static LayoutElementBuilders.Spacer space(int dp) {
-        return new LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(dp)).build();
+        return new LayoutElementBuilders.Spacer.Builder().setHeight(dp(dp)).build();
     }
     static LayoutElementBuilders.Text text(String t, float sp, int color, boolean bold) {
         return new LayoutElementBuilders.Text.Builder().setText(t).setMaxLines(1)
                 .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
-                        .setSize(DimensionBuilders.sp(sp)).setColor(ColorBuilders.argb(color))
+                        .setSize(DimensionBuilders.sp(sp * K)).setColor(ColorBuilders.argb(color))
                         .setWeight(bold ? LayoutElementBuilders.FONT_WEIGHT_BOLD : LayoutElementBuilders.FONT_WEIGHT_NORMAL).build())
                 .build();
     }
