@@ -94,7 +94,7 @@ public class SvetTile extends TileService {
     }
     static String dur(long sec) { sec = Math.max(0, sec); return (sec / 3600) + ":" + String.format(Locale.ROOT, "%02d", sec % 3600 / 60); }
 
-    static final int WHITE = 0xFFFFFFFF, GREY = 0xFF888888, DIM = 0xFF666666, DIM_BLUE = 0xFF2F5F8F, PLAQUE = 0xFF16212C, LINE = 0xFF333333;
+    static final int WHITE = 0xFFFFFFFF, GREY = 0xFF888888, DIM = 0xFF666666, DIM_BLUE = 0xFF24415E, PLAQUE = 0xFF16212C, LINE = 0xFF333333;
 
     static String span(int a, int e) { return hh(a) + "–" + hh(e); }
     static String hh(int m) { m = ((m % 1440) + 1440) % 1440; return m % 60 == 0 ? String.format(Locale.ROOT, "%02d", m / 60) : hm(m); }
@@ -135,7 +135,10 @@ public class SvetTile extends TileService {
         if (pos == 0) day.addContent(gap(1, 5));
         LayoutElementBuilders.Arc dot = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(Math.max(0.5f, nowMin / 4f - 1.25f), 5)).addContent(line(2.5f, WHITE, 5)).build();
+                .addContent(gap(Math.max(0.5f, nowMin / 4f - 1f), 5)).addContent(new LayoutElementBuilders.ArcLine.Builder()
+                        .setLength(DimensionBuilders.degrees(2)).setThickness(dp(5)).setColor(ColorBuilders.argb(WHITE))
+                        .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build())
+                        .build()).build();
         LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
