@@ -34,6 +34,7 @@ public class SvetTile extends TileService {
     static final String RES = "2";
     /** масштаб под экран: всё рассчитано на Galaxy Watch6 44 мм; меньшие часы — пропорционально меньше */
     static float K = 1f;
+    static final float DAY_T = 3.5f; // толщина кольца суток
     static float SW = 227, SH = 227; // размер экрана, dp
     static final float BASE_DP = 221f; // подобрано по фото с Watch6 44 мм: так плитка совпадает с макетом
     static DimensionBuilders.DpProp dp(float v) { return DimensionBuilders.dp(v * K); }
@@ -129,7 +130,7 @@ public class SvetTile extends TileService {
         float pos = 0;
         if (dk && du != null) { // жёлтый отрезок от «сейчас» до обещанного времени
             String[] x = du.split(":"); int e = Integer.parseInt(x[0]) * 60 + Integer.parseInt(x[1]); if (e <= nowMin) e += 1440;
-            day.addContent(gap(Math.max(0.5f, nowMin / 4f), 5)).addContent(flat(Math.min(359, (e - nowMin) / 4f), AMBER, 5));
+            day.addContent(gap(Math.max(0.5f, nowMin / 4f), DAY_T)).addContent(flat(Math.min(359, (e - nowMin) / 4f), AMBER, DAY_T));
             pos = 1;
         }
         for (int i = 0; i < rows.length() && !dk; i++) {
@@ -137,24 +138,26 @@ public class SvetTile extends TileService {
             String st = r.optString("state");
             float s0 = Math.max(pos, r.optInt("a") / 4f), s1 = (r.isNull("e") ? nowMin : r.optInt("e")) / 4f;
             if (s1 - s0 < 0.5f) continue;
-            if (s0 - pos >= 0.5f) day.addContent(gap(s0 - pos, 5));
-            day.addContent(flat(s1 - s0, st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE, 5));
+            if (s0 - pos >= 0.5f) day.addContent(gap(s0 - pos, DAY_T));
+            day.addContent(flat(s1 - s0, st.equals("now") || st.equals("next") ? BLUE : DIM_BLUE, DAY_T));
             pos = s1;
         }
-        if (pos == 0) day.addContent(gap(1, 5));
+        if (pos == 0) day.addContent(gap(1, DAY_T));
         LayoutElementBuilders.Arc dot = new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(Math.max(0.5f, nowMin / 4f - 1f), 5)).addContent(new LayoutElementBuilders.ArcLine.Builder()
-                        .setLength(DimensionBuilders.degrees(2)).setThickness(dp(5)).setColor(ColorBuilders.argb(WHITE))
+                .addContent(gap(Math.max(0.5f, nowMin / 4f - 1f), DAY_T)).addContent(new LayoutElementBuilders.ArcLine.Builder()
+                        .setLength(DimensionBuilders.degrees(2)).setThickness(dp(DAY_T)).setColor(ColorBuilders.argb(WHITE))
                         .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build())
                         .build()).build();
+        // спокойный день (сегодня отключений нет): кольца суток нет вовсе, кольцо заряда тонкое по краю, всё крупнее
+        boolean calm = !dk && rows.length() == 0 && !expanded;
         LayoutElementBuilders.Box.Builder ring = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(arc(360, GRAY, 5)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
+        if (!calm) ring.addContent(arc(360, GRAY, DAY_T)).addContent(day.build()).addContent(hourTicks()).addContent(dot);
         // подписи через 3 ч (0, 3 … 21) в разрывах внешнего кольца
-        for (int h = 0; h < 24; h += 3) {
+        for (int h = 0; h < 24 && !calm; h += 3) {
             ring.addContent(new LayoutElementBuilders.Arc.Builder()
                     .setAnchorAngle(DimensionBuilders.degrees(h * 15)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
                     .addContent(blackCap(h > 9 ? 10 : 8, 9)).build());
@@ -185,16 +188,18 @@ public class SvetTile extends TileService {
         // ---- внутреннее кольцо: заряд, засечки на 10/20/50 % ----
         LayoutElementBuilders.Box.Builder in = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(11)).build())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(calm ? 1 : 11)).build())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
-                .addContent(arc(360, GRAY));
-        if (soc > 0) in.addContent(arc(3.6f * Math.min(100, soc), col));
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER);
+        float th = calm ? 3.5f : 8;
+        in.addContent(arc(360, GRAY, th));
+        if (soc > 0) in.addContent(arc(3.6f * Math.min(100, soc), col, th));
         if (!full) in.addContent(new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
-                .addContent(gap(35, 8)).addContent(line(2, 0xFF000000, 8))
-                .addContent(gap(34, 8)).addContent(line(2, 0xFF000000, 8))
-                .addContent(gap(106, 8)).addContent(line(2, 0xFF000000, 8)).build());
+                .addContent(gap(35, th)).addContent(line(2, 0xFF000000, th))
+                .addContent(gap(34, th)).addContent(line(2, 0xFF000000, th))
+                .addContent(gap(106, th)).addContent(line(2, 0xFF000000, th)).build());
+        if (calm) K *= 1.1f; // содержимому места больше — всё на 10 % крупнее
 
         // ---- плашка: подпись над ней и отключения сегодня; тап — развернуть график ----
         String pl = "сегодня"; int plc = GREY;
@@ -288,7 +293,7 @@ public class SvetTile extends TileService {
         mid.addContent(icons.build());
 
         in.addContent(new LayoutElementBuilders.Box.Builder().setWidth(DimensionBuilders.expand()).setHeight(DimensionBuilders.expand())
-                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(12)).build())
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder().setPadding(pad(calm ? 6 : 12)).build())
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .addContent(mid.build()).build());
@@ -307,25 +312,25 @@ public class SvetTile extends TileService {
         for (int h = 1; h < 24; h++) {
             if (h % 3 == 0) continue; // там подписи
             float w = 0.6f, c = h * 15f - w / 2;
-            a.addContent(gap(c - pos, 5)).addContent(blackCap(w, 5));
+            a.addContent(gap(c - pos, DAY_T)).addContent(blackCap(w, DAY_T));
             pos = c + w;
         }
         return a.build();
     }
     /** отрезок кольца суток с ровными концами: начало и конец точно по времени, без скруглений */
-    static LayoutElementBuilders.ArcLine flat(float deg, int color, int thick) {
+    static LayoutElementBuilders.ArcLine flat(float deg, int color, float thick) {
         return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
                 .setColor(ColorBuilders.argb(color))
                 .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
     }
-    static LayoutElementBuilders.ArcLine blackCap(float deg, int thick) {
+    static LayoutElementBuilders.ArcLine blackCap(float deg, float thick) {
         return new LayoutElementBuilders.ArcLine.Builder().setLength(DimensionBuilders.degrees(deg)).setThickness(dp(thick))
                 .setColor(ColorBuilders.argb(0xFF000000))
                 .setStrokeCap(new LayoutElementBuilders.StrokeCapProp.Builder().setValue(LayoutElementBuilders.STROKE_CAP_BUTT).build()).build();
     }
     /** подпись часа точно на внешнем кольце: позиция считается от размера экрана */
     static LayoutElementBuilders.Box hourLabel(String t, int deg, boolean main) {
-        float cx = SW / 2f, cy = SH / 2f, rr = SW / 2f - 2.5f * K, a = (float) Math.toRadians(deg - 90);
+        float cx = SW / 2f, cy = SH / 2f, rr = SW / 2f - DAY_T / 2 * K, a = (float) Math.toRadians(deg - 90);
         float bw = 18 * K, bh = 13 * K, x = cx + rr * (float) Math.cos(a) - bw / 2, y = cy + rr * (float) Math.sin(a) - bh / 2;
         LayoutElementBuilders.Box cell = new LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.dp(bw)).setHeight(DimensionBuilders.dp(bh))
@@ -373,17 +378,17 @@ public class SvetTile extends TileService {
     static LayoutElementBuilders.Spacer hspace(int dp) { return new LayoutElementBuilders.Spacer.Builder().setWidth(dp(dp)).build(); }
 
     static LayoutElementBuilders.Arc arc(float deg, int color) { return arc(deg, color, 8); }
-    static LayoutElementBuilders.Arc arc(float deg, int color, int dp) {
+    static LayoutElementBuilders.Arc arc(float deg, int color, float dp) {
         return new LayoutElementBuilders.Arc.Builder()
                 .setAnchorAngle(DimensionBuilders.degrees(0)).setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
                 .addContent(line(deg, color, dp)).build();
     }
-    static LayoutElementBuilders.ArcLine line(float deg, int color, int dp) {
+    static LayoutElementBuilders.ArcLine line(float deg, int color, float dp) {
         return new LayoutElementBuilders.ArcLine.Builder()
                 .setLength(DimensionBuilders.degrees(deg)).setThickness(dp(dp))
                 .setColor(ColorBuilders.argb(color)).build();
     }
-    static LayoutElementBuilders.ArcSpacer gap(float deg, int dp) {
+    static LayoutElementBuilders.ArcSpacer gap(float deg, float dp) {
         return new LayoutElementBuilders.ArcSpacer.Builder()
                 .setLength(DimensionBuilders.degrees(deg)).setThickness(dp(dp)).build();
     }
