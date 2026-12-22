@@ -16,15 +16,14 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 
-/** Пуш, пересланный «Светлячком» с телефона: вибрация, всплывающий экран в стиле плитки и уведомление */
+/** Событие от «Светлячка» с телефона: вибрация, круг на весь экран и тихая запись в списке уведомлений.
+ *  Полноэкранные уведомления Wear OS не поддерживает — круг открываем сами; уведомление тихое, чтобы не всплывало поверх. */
 public class WatchListener extends WearableListenerService {
     @Override public void onMessageReceived(MessageEvent e) {
-        if (!e.getPath().startsWith("/svet")) return;
+        if (!"/svet".equals(e.getPath())) return;
         String json = new String(e.getData(), StandardCharsets.UTF_8);
         getSharedPreferences("w", 0).edit().putString("last", json).putLong("at", System.currentTimeMillis()).apply();
         try { show(this, new JSONObject(json)); } catch (Exception ignored) {}
-        // ответ телефону: «Светлячок» на часах есть — телефонное уведомление сюда больше не слать
-        try { com.google.android.gms.wearable.Wearable.getMessageClient(this).sendMessage(e.getSourceNodeId(), "/svet_ack", new byte[0]); } catch (Exception ignored) {}
     }
 
     static int color(String type) {
@@ -34,35 +33,25 @@ public class WatchListener extends WearableListenerService {
     static void show(Context c, JSONObject d) {
         String type = d.optString("type");
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        NotificationChannel ch = new NotificationChannel("alerts", "Свет и батарея", NotificationManager.IMPORTANCE_HIGH);
-        ch.enableVibration(false); // вибрируем сами — у каждого события свой ритм
-        nm.createNotificationChannel(ch);
-        nm.createNotificationChannel(new NotificationChannel("log", "Свет и батарея (в списке)", NotificationManager.IMPORTANCE_LOW));
-        boolean screenOn = c.getSystemService(android.os.PowerManager.class).isInteractive();
-
+        nm.deleteNotificationChannel("alerts"); // канал прошлых сборок: всплывал поверх круга
+        nm.createNotificationChannel(new NotificationChannel("log", "Свет и батарея", NotificationManager.IMPORTANCE_LOW));
         Intent open = new Intent(c, AlertActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(c, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        String title = d.optString("title"), text = d.optString("w_text");
-        // экран выключен — уведомление само открывает круг на весь экран;
-        // включён — круг открываем сразу, а уведомление тихо кладём в список (иначе плашка поверх круга)
-        Notification.Builder nb = new Notification.Builder(c, screenOn ? "log" : "alerts")
+        nm.notify("off".equals(type) || "on".equals(type) ? 1 : 2, new Notification.Builder(c, "log")
                 .setSmallIcon(R.drawable.ic_notif)
                 .setColor(color(type))
-                .setContentTitle(title)
-                .setContentText(text)
-                .setContentIntent(pi)
+                .setContentTitle(d.optString("title"))
+                .setContentText(d.optString("w_text"))
+                .setContentIntent(pi) // нажатие в списке — снова круг
                 .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_STATUS);
-        if (!screenOn) nb.setFullScreenIntent(pi, true);
-        Notification n = nb.build();
-        nm.notify("off".equals(type) || "on".equals(type) ? 1 : 2, n);
+                .setCategory(Notification.CATEGORY_STATUS)
+                .build());
         Vibrator v = c.getSystemService(Vibrator.class);
         if (v != null) {
             long[] p = "off".equals(type) || "critical".equals(type) ? new long[]{0, 400, 150, 400, 150, 400}
                     : "on".equals(type) ? new long[]{0, 120, 100, 120} : new long[]{0, 250};
             v.vibrate(VibrationEffect.createWaveform(p, -1));
         }
-        // как в первой версии, где круг открывался: и полноэкранное уведомление, и прямой запуск
-        try { c.startActivity(open); } catch (Exception ignored) {}
+        try { c.startActivity(open); } catch (Exception ignored) {} // круг на весь экран
     }
 }

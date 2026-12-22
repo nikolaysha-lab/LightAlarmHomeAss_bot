@@ -108,34 +108,6 @@ final class Push {
         return t.trim();
     }
 
-    /** Кольцо заряда как на плитке часов: тёмный круг, цветная дуга, крупный процент */
-    static Bitmap ring(int pct, int color) {
-        int s = 256;
-        Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(b);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xFF111111);
-        cv.drawCircle(s / 2f, s / 2f, s / 2f, p);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(22); p.setStrokeCap(Paint.Cap.ROUND);
-        RectF r = new RectF(20, 20, s - 20, s - 20);
-        p.setColor(0xFF333333); cv.drawArc(r, 0, 360, false, p);
-        p.setColor(color); if (pct > 0) cv.drawArc(r, -90, 360f * Math.min(100, pct) / 100f, false, p);
-        // число и «%» центрируем вместе
-        p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.LEFT);
-        p.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
-        String t = String.valueOf(pct);
-        p.setTextSize(pct >= 100 ? 80 : 100);
-        float tw = p.measureText(t);
-        Paint.FontMetrics fm = p.getFontMetrics();
-        float base = s / 2f - (fm.ascent + fm.descent) / 2f;
-        Paint q = new Paint(p); q.setTextSize(40); q.setColor(0xFFBBBBBB);
-        float x0 = s / 2f - (tw + 4 + q.measureText("%")) / 2f;
-        p.setColor(0xFFFFFFFF);
-        cv.drawText(t, x0, base, p);
-        cv.drawText("%", x0 + tw + 4, base, q);
-        return b;
-    }
-
     /** Две короткие строки для часов: «хватит до 02:05 · вкл. в 10:30» */
     static String watchText(String note, String r1, String right) {
         String a = note.replaceAll(" · .*$", "");
@@ -239,9 +211,8 @@ final class Push {
             nb.setStyle(new Notification.BigTextStyle().bigText(body));
         }
         nb.extend(wear); // отдаём уведомление на часы
-        // на часах стоит свой «Светлячок» — он покажет событие сам, телефонное туда не дублируем
+        // событие — на часы со своим «Светлячком» (дубли штатно отключены в приложении на часах)
         if (!"update".equals(type)) {
-            if (Watch.hasApp(c)) nb.setLocalOnly(true);
             String h2 = head(title);
             java.util.Map<String, String> w = new java.util.HashMap<>();
             w.put("type", type); w.put("title", ("on".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);

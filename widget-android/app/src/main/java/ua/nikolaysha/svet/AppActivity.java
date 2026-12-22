@@ -60,7 +60,6 @@ public class AppActivity extends Activity {
 
         // как в настройках: зарегистрировать телефон для пушей и спросить про уведомления
         Push.ensure(this);
-        Watch.refresh(this); // заранее узнать, стоит ли «Светлячок» на часах — чтобы не было дублей
         NotificationManager nm = getSystemService(NotificationManager.class);
         boolean allowed = nm != null && nm.areNotificationsEnabled();
         if (Build.VERSION.SDK_INT >= 33 && !allowed && !Push.p(this).getBoolean("asked", false)) {

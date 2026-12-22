@@ -3,12 +3,12 @@
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application android:label="Светлячок" android:icon="@drawable/ic_app" android:allowBackup="true"
         android:theme="@android:style/Theme.DeviceDefault">
         <!-- работает в паре с телефоном -->
         <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
+        <!-- штатно: уведомления «Светлячка» с телефона на эти часы не пересылаются — часы показывают своё (без дублей) -->
+        <meta-data android:name="com.google.android.wearable.notificationBridgeMode" android:value="NO_BRIDGING" />
         <!-- всплывающий экран в стиле плитки; из списка приложений — последнее состояние -->
         <activity android:name=".AlertActivity" android:exported="true" android:launchMode="singleTask"
             android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="false"
