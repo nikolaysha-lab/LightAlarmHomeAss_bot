@@ -18,17 +18,14 @@ import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.Wearable;
 
-/** QR на часах. Сначала мягкий код на белом, как виджет телефона, с обычной яркостью
- *  (на максимальной камера сканера пересвечивается и мягкий код не читает).
- *  Нажатие — запасной чёткий чёрно-белый код на максимальной яркости, ещё нажатие — закрыть.
- *  Сам закрывается через 30 секунд. */
+/** QR на часах: мягкий код на белом, как виджет телефона, яркость не трогаем
+ *  (на максимальной камера сканера пересвечивается и мягкий код не читает). Нажатие — закрыть, сам закрывается через 30 секунд. */
 public class QrWatchActivity extends Activity {
     static final int BG = Color.WHITE, FG = 0xFF36312B; // белый фон, цвет кода — как на виджете телефона
     static final String BUILT_IN = "RMV1616";          // код по умолчанию, пока на телефоне не выбрали свой
     FrameLayout root;
     ImageView iv;
     int side;
-    boolean plain; // показан запасной чёткий код
 
     private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable close = this::finish;
@@ -45,7 +42,7 @@ public class QrWatchActivity extends Activity {
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(side, side);
         p.gravity = android.view.Gravity.CENTER;
         root.addView(iv, p);
-        root.setOnClickListener(v -> { if (plain) finish(); else { plain = true; show(); restart(); } });
+        root.setOnClickListener(v -> finish());
         setContentView(root);
         show();
         // на случай, если код поменяли, пока приложение на часах не работало — спросим у телефона
@@ -68,14 +65,9 @@ public class QrWatchActivity extends Activity {
     void show() {
         String t = getSharedPreferences("qr", 0).getString("text", "");
         if (t == null || t.isEmpty()) t = BUILT_IN;
-        WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.screenBrightness = plain ? 1f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-        getWindow().setAttributes(lp);
-        root.setBackgroundColor(plain ? Color.WHITE : BG);
+        root.setBackgroundColor(BG);
         try {
-            BitmapDrawable d = new BitmapDrawable(getResources(), plain ? plain(t, side) : soft(t, side));
-            d.setFilterBitmap(!plain); // у чёткого края модулей резкие
-            iv.setImageDrawable(d);
+            iv.setImageDrawable(new BitmapDrawable(getResources(), soft(t, side)));
         } catch (Exception ignored) {}
     }
 
@@ -107,15 +99,4 @@ public class QrWatchActivity extends Activity {
         return bmp;
     }
     static boolean finder(int x, int y, int n) { return (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7); }
-
-    /** Чёткий QR без рамки: белое поле вокруг даёт сам белый экран. Модуль — целое число пикселей. */
-    static Bitmap plain(String text, int size) throws Exception {
-        boolean[][] m = QrCore.matrix(text);
-        int n = m.length, u = Math.max(1, size / n), s = u * n;
-        int[] px = new int[s * s];
-        java.util.Arrays.fill(px, Color.WHITE);
-        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
-            if (m[y][x]) for (int dy = 0; dy < u; dy++) java.util.Arrays.fill(px, (y * u + dy) * s + x * u, (y * u + dy) * s + x * u + u, Color.BLACK);
-        return Bitmap.createBitmap(px, s, s, Bitmap.Config.ARGB_8888);
-    }
 }
