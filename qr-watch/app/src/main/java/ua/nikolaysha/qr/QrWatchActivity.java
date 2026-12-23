@@ -2,7 +2,10 @@ package ua.nikolaysha.qr;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
-import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -14,8 +17,9 @@ import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.Wearable;
 
-/** QR на часах: белый экран, максимальная яркость, код вписан в круг. Нажатие — закрыть. */
+/** QR на часах в стиле виджета телефона: бежевый экран, мягкий код вписан в круг, максимальная яркость. Нажатие — закрыть. */
 public class QrWatchActivity extends Activity {
+    static final int BG = 0xFFF8EFE8, FG = 0xFF36312B; // цвета виджета «Мой QR» на телефоне
     ImageView iv;
     int side;
 
@@ -26,7 +30,7 @@ public class QrWatchActivity extends Activity {
         getWindow().setAttributes(lp);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(BG); // бежевое поле вокруг кода — как плашка виджета
         iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setContentDescription("QR-код");
@@ -55,16 +59,15 @@ public class QrWatchActivity extends Activity {
         String t = getSharedPreferences("qr", 0).getString("text", "");
         if (t != null && !t.isEmpty()) {
             try {
-                BitmapDrawable d = new BitmapDrawable(getResources(), plain(t, side));
-                d.setFilterBitmap(false); // края модулей резкие
+                BitmapDrawable d = new BitmapDrawable(getResources(), soft(t, side));
                 iv.setImageDrawable(d);
                 iv.setLayoutParams(sized(side));
                 return;
             } catch (Exception ignored) {}
         }
-        // встроенный код нарисован с белым полем 3 модуля из 27 — растягиваем так, чтобы сам код занял весь квадрат
-        iv.setImageResource(R.drawable.qr);
-        iv.setLayoutParams(sized(side * 27 / 21));
+        // встроенный код: поле 1 модуль из 23 — растягиваем так, чтобы сам код занял весь квадрат
+        iv.setImageResource(R.drawable.qr_mod);
+        iv.setLayoutParams(sized(side * 23 / 21));
     }
 
     FrameLayout.LayoutParams sized(int px) {
@@ -73,14 +76,32 @@ public class QrWatchActivity extends Activity {
         return p;
     }
 
-    /** Чёткий QR без рамки: белое поле вокруг даёт сам белый экран. Модуль — целое число пикселей. */
-    static Bitmap plain(String text, int size) throws Exception {
+    /** Мягкий QR без поля (поле даёт бежевый экран): точки сливаются в линии, «глазки» скруглены — как на виджете */
+    static Bitmap soft(String text, int size) throws Exception {
         boolean[][] m = QrCore.matrix(text);
-        int n = m.length, u = Math.max(1, size / n), s = u * n;
-        int[] px = new int[s * s];
-        java.util.Arrays.fill(px, Color.WHITE);
-        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
-            if (m[y][x]) for (int dy = 0; dy < u; dy++) java.util.Arrays.fill(px, (y * u + dy) * s + x * u, (y * u + dy) * s + x * u + u, Color.BLACK);
-        return Bitmap.createBitmap(px, s, s, Bitmap.Config.ARGB_8888);
+        int n = m.length;
+        float u = size / (float) n;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pt.setColor(FG);
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+            if (!m[y][x] || finder(x, y, n)) continue;
+            float cx = x * u + u / 2, cy = y * u + u / 2;
+            cv.drawCircle(cx, cy, u / 2, pt);
+            if (x + 1 < n && m[y][x + 1] && !finder(x + 1, y, n)) cv.drawRect(cx, cy - u / 2, cx + u, cy + u / 2, pt);
+            if (y + 1 < n && m[y + 1][x] && !finder(x, y + 1, n)) cv.drawRect(cx - u / 2, cy, cx + u / 2, cy + u, pt);
+        }
+        for (int[] e : new int[][]{{0, 0}, {n - 7, 0}, {0, n - 7}}) {
+            float l = e[0] * u, t = e[1] * u;
+            Path ring = new Path();
+            ring.setFillType(Path.FillType.EVEN_ODD);
+            ring.addRoundRect(new RectF(l, t, l + 7 * u, t + 7 * u), 2.3f * u, 2.3f * u, Path.Direction.CW);
+            ring.addRoundRect(new RectF(l + u, t + u, l + 6 * u, t + 6 * u), 1.3f * u, 1.3f * u, Path.Direction.CW);
+            cv.drawPath(ring, pt);
+            cv.drawRoundRect(new RectF(l + 2 * u, t + 2 * u, l + 5 * u, t + 5 * u), 1.1f * u, 1.1f * u, pt);
+        }
+        return bmp;
     }
+    static boolean finder(int x, int y, int n) { return (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7); }
 }
