@@ -17,9 +17,9 @@ import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.Wearable;
 
-/** QR на часах в стиле виджета телефона: бежевый экран, мягкий код вписан в круг, максимальная яркость. Нажатие — закрыть. */
+/** QR на часах: белый экран, мягкий код (как на виджете телефона) вписан в круг, максимальная яркость. Нажатие — закрыть. */
 public class QrWatchActivity extends Activity {
-    static final int BG = 0xFFF8EFE8, FG = 0xFF36312B; // цвета виджета «Мой QR» на телефоне
+    static final int BG = 0xFFFFFFFF, FG = 0xFF000000; // белый фон и чёрный код — сканер читает лучше всего
     ImageView iv;
     int side;
 
@@ -30,7 +30,7 @@ public class QrWatchActivity extends Activity {
         getWindow().setAttributes(lp);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BG); // бежевое поле вокруг кода — как плашка виджета
+        root.setBackgroundColor(BG); // белое поле вокруг кода
         iv = new ImageView(this);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setContentDescription("QR-код");
@@ -76,7 +76,7 @@ public class QrWatchActivity extends Activity {
         return p;
     }
 
-    /** Мягкий QR без поля (поле даёт бежевый экран): точки сливаются в линии, «глазки» скруглены — как на виджете */
+    /** Мягкий QR без поля (поле даёт белый экран): точки сливаются в линии, «глазки» скруглены — как на виджете */
     static Bitmap soft(String text, int size) throws Exception {
         boolean[][] m = QrCore.matrix(text);
         int n = m.length;
