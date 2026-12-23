@@ -18,12 +18,12 @@ import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.Wearable;
 
-/** QR на часах. Сначала мягкий код на бежевом, как виджет телефона, с обычной яркостью
+/** QR на часах. Сначала мягкий код на белом, как виджет телефона, с обычной яркостью
  *  (на максимальной камера сканера пересвечивается и мягкий код не читает).
  *  Нажатие — запасной чёткий чёрно-белый код на максимальной яркости, ещё нажатие — закрыть.
  *  Сам закрывается через 30 секунд. */
 public class QrWatchActivity extends Activity {
-    static final int BG = 0xFFF8EFE8, FG = 0xFF36312B; // цвета виджета «Мой QR» на телефоне
+    static final int BG = Color.WHITE, FG = 0xFF36312B; // белый фон, цвет кода — как на виджете телефона
     static final String BUILT_IN = "RMV1616";          // код по умолчанию, пока на телефоне не выбрали свой
     FrameLayout root;
     ImageView iv;
