@@ -17,7 +17,7 @@ import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.Wearable;
 
-/** QR на часах: белый экран, мягкий код (как на виджете телефона) вписан в круг, максимальная яркость. Нажатие — закрыть, сам закрывается через минуту (экран на максимальной яркости садит батарею). */
+/** QR на часах: белый экран, мягкий код (как на виджете телефона) вписан в круг, максимальная яркость. Нажатие — закрыть, сам закрывается через 30 секунд (экран на максимальной яркости садит батарею). */
 public class QrWatchActivity extends Activity {
     static final int BG = 0xFFFFFFFF, FG = 0xFF000000; // белый фон и чёрный код — сканер читает лучше всего
     ImageView iv;
@@ -57,7 +57,7 @@ public class QrWatchActivity extends Activity {
 
     private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable close = this::finish;
-    @Override protected void onResume() { super.onResume(); h.removeCallbacks(close); h.postDelayed(close, 60_000); }
+    @Override protected void onResume() { super.onResume(); h.removeCallbacks(close); h.postDelayed(close, 30_000); }
     @Override protected void onPause() { h.removeCallbacks(close); super.onPause(); finish(); } // ушёл с экрана — не держим
 
     void show() {
