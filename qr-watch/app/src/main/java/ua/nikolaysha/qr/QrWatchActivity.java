@@ -70,9 +70,9 @@ public class QrWatchActivity extends Activity {
                 return;
             } catch (Exception ignored) {}
         }
-        // встроенный код: поле 1 модуль из 23 — растягиваем так, чтобы сам код занял весь квадрат
+        // встроенный код: уже с полем 1 модуль, как на виджете
         iv.setImageResource(R.drawable.qr_mod);
-        iv.setLayoutParams(sized(side * 23 / 21));
+        iv.setLayoutParams(sized(side));
     }
 
     FrameLayout.LayoutParams sized(int px) {
@@ -81,24 +81,24 @@ public class QrWatchActivity extends Activity {
         return p;
     }
 
-    /** Мягкий QR без поля (поле даёт белый экран): точки сливаются в линии, «глазки» скруглены — как на виджете */
+    /** Мягкий QR с полем 1 модуль, как на виджете (без поля углы кода упираются в чёрную рамку часов и сканер не находит «глазки»): точки сливаются в линии, «глазки» скруглены — как на виджете */
     static Bitmap soft(String text, int size) throws Exception {
         boolean[][] m = QrCore.matrix(text);
         int n = m.length;
-        float u = size / (float) n;
+        float u = size / (float) (n + 2), o = u;
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(bmp);
         Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
         pt.setColor(FG);
         for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
             if (!m[y][x] || finder(x, y, n)) continue;
-            float cx = x * u + u / 2, cy = y * u + u / 2;
+            float cx = o + x * u + u / 2, cy = o + y * u + u / 2;
             cv.drawCircle(cx, cy, u / 2, pt);
             if (x + 1 < n && m[y][x + 1] && !finder(x + 1, y, n)) cv.drawRect(cx, cy - u / 2, cx + u, cy + u / 2, pt);
             if (y + 1 < n && m[y + 1][x] && !finder(x, y + 1, n)) cv.drawRect(cx - u / 2, cy, cx + u / 2, cy + u, pt);
         }
         for (int[] e : new int[][]{{0, 0}, {n - 7, 0}, {0, n - 7}}) {
-            float l = e[0] * u, t = e[1] * u;
+            float l = o + e[0] * u, t = o + e[1] * u;
             Path ring = new Path();
             ring.setFillType(Path.FillType.EVEN_ODD);
             ring.addRoundRect(new RectF(l, t, l + 7 * u, t + 7 * u), 2.3f * u, 2.3f * u, Path.Direction.CW);
