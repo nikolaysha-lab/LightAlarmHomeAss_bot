@@ -19,7 +19,7 @@ public class PushService extends FirebaseMessagingService {
         Push.p(this).edit().putLong("last", System.currentTimeMillis()).putString("lastType", type).apply();
         if ("refresh".equals(type)) return;
         if ("soon".equals(type)) return; // «скоро отключат» — для приложения «Светлячок · Лифт»
-        if ("link".equals(type) && !Push.p(this).getBoolean("link", false)) return; // связь — только у кого включено в настройках
+        if (!Push.onPhone(this, type)) return; // выключено в настройках (связь — по умолчанию выключена)
         if (Push.quiet(this) && !"critical".equals(type)) return; // «Тихо до утра» — только виджет
         String title = d.get("title"), body = d.get("body");
         Push.show(this, type, title == null ? "Светлячок" : title, body == null ? "" : body, d);

@@ -34,6 +34,7 @@ public class WatchListener extends WearableListenerService {
     /** цвет события; у «Связи» — по уровню: вернулась зелёный, пропал SmartESS (плата на связи) жёлтый, иначе красный */
     static int color(JSONObject d) {
         String type = d.optString("type");
+        if ("alarm".equals(type)) return "ok".equals(d.optString("w_lvl")) ? 0xFF3ECF7A : 0xFFFF3B30;
         if (!"link".equals(type)) return color(type);
         String l = d.optString("w_lvl");
         return "ok".equals(l) ? 0xFF3ECF7A : "warn".equals(l) ? 0xFFFFB547 : 0xFFFF5A5F;
@@ -57,7 +58,7 @@ public class WatchListener extends WearableListenerService {
                 .build());
         Vibrator v = c.getSystemService(Vibrator.class);
         if (v != null) {
-            long[] p = "off".equals(type) || "critical".equals(type) ? new long[]{0, 400, 150, 400, 150, 400}
+            long[] p = "off".equals(type) || "critical".equals(type) || "alarm".equals(type) && !"ok".equals(d.optString("w_lvl")) ? new long[]{0, 400, 150, 400, 150, 400}
                     : "on".equals(type) ? new long[]{0, 120, 100, 120} : new long[]{0, 250};
             v.vibrate(VibrationEffect.createWaveform(p, -1));
         }

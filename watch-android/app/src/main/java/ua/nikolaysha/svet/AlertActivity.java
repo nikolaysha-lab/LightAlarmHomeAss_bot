@@ -77,7 +77,7 @@ public class AlertActivity extends Activity {
             float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
             if (d.length() == 0) { text(cv, "Пока ничего не приходило", cx, cy, w * 0.06f, 0xFFBBBBBB, false); return; }
             String type = d.optString("type");
-            int col = WatchListener.color(type);
+            int col = WatchListener.color(d);
             int soc = -1; try { soc = Integer.parseInt(d.optString("c_soc")); } catch (Exception ignored) {}
             float dn = getResources().getDisplayMetrics().density;
             float sw = 3.5f * dn, r = w / 2 - 4 * dn - sw / 2; // тонкое кольцо 3,5 и отступ от края, как на плитке

@@ -37,26 +37,9 @@ final class Update {
         return a > current(c) ? a : 0;
     }
 
-    /** Бот прислал номер последней сборки (вместе с данными виджета) — один раз на версию показать уведомление */
+    /** Бот прислал номер последней сборки (вместе с данными виджета). Уведомления нет — обновляешь кнопкой в настройках */
     static void seen(Context c, long apk) {
-        if (apk <= 0) return;
-        SharedPreferences s = p(c);
-        s.edit().putLong("apk", apk).apply();
-        if (apk <= current(c) || s.getLong("told", 0) == apk) return;
-        s.edit().putLong("told", apk).apply();
-        Push.channels(c);
-        NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm == null) return;
-        Intent i = new Intent(c, SettingsActivity.class).putExtra("install", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent open = PendingIntent.getActivity(c, 30, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        nm.notify(4, new Notification.Builder(c, "update")
-                .setSmallIcon(R.drawable.ic_notif)
-                .setColor(0xFF4AA3FF)
-                .setContentTitle("📲 Доступна новая версия · 1." + apk)
-                .setContentText("Нажми — скачаю и установлю поверх, виджеты останутся")
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build());
+        if (apk > 0) p(c).edit().putLong("apk", apk).apply();
     }
 
     /** Скачать и установить. Первый раз Android попросит разрешить установку из «Свет дома» — потом не спросит. */

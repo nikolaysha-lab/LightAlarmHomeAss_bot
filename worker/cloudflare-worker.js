@@ -195,6 +195,18 @@ function battTech(b) {
   if (b.balancing) R.push(row("⚖️", "", "балансировка"));
   return R;
 }
+// пуш тревоги батареи: заголовок, текст и карточка (слева заряд, справа банки, разница, температура, ток)
+function alarmPush(b, lines, bad) {
+  const pl = x => x.replace(/<[^>]+>/g, "").replace(/^[‼️⚠️✅\s]+/u, "");
+  const first = pl(lines[0]), [head, why] = first.split(" — ");
+  const cs = (b.cells || []).filter(v => v > 0), mn = cs.length ? Math.min(...cs) : null, mx = cs.length ? Math.max(...cs) : null;
+  const tt = [b.t1, b.t2].filter(x => x != null);
+  const card = { soc: b.soc != null ? String(Math.round(b.soc)) : "", lvl: bad ? "bad" : "ok", head,
+    note: bad ? (why || (lines.length > 1 ? pl(lines[1]) : "")) : "всё в порядке",
+    cells: cs.length ? `${f2(mn)}–${f2(mx)} В` : "", diff: cs.length ? `${f2(mx - mn)} В` : "", dd: cs.length ? String(mx - mn) : "",
+    temp: tt.length ? `${f1(Math.max(...tt))} °C` : "", tmax: tt.length ? String(Math.max(...tt)) : "", cur: b.current != null ? `${f1(b.current)} А` : "" };
+  return [(bad ? "‼️ " : "✅ ") + head, lines.map(pl).join("\n"), card];
+}
 // ----- ошибки BMS (биты JK02), служебные биты не показываем -----
 const BMS_ERRORS = {
   0: "сопротивление проводов", 1: "перегрев MOSFET", 2: "число банок не совпадает с настройками",
@@ -272,7 +284,15 @@ async function healthDaily(env) { // раз в день в 10:xx: итог ра�
   if (!h.rep) { h.rep = { t: nowSec(), cycles: b.cycles ?? null, month }; await env.STATE.put("health", JSON.stringify(h)); return; }
   const byCycles = b.cycles != null && h.rep.cycles != null && b.cycles - h.rep.cycles >= 10;
   if ((day1 && h.rep.month !== month) || byCycles) {
-    await tgSendAll(env, await healthText(env), NIGHT_SILENT, undefined, "health");
+    const ht = await healthText(env);
+    await tgSendAll(env, ht, NIGHT_SILENT, undefined, "health");
+    { const warn = ht.includes("Есть на что посмотреть"), cs = (b.cells || []).filter(v => v > 0);
+      const mon = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Kyiv", month: "long" }).format(new Date());
+      await pushSend(env, "health", `🩺 Здоровье батареи · ${mon}`, plainLines(ht).slice(1).join("\n"),
+        { soc: b.soh != null ? String(Math.round(b.soh)) : "", lvl: warn ? "warn" : "ok", head: `Здоровье батареи · ${mon}`,
+          note: (warn ? "есть на что посмотреть" : "всё в норме") + (b.cycles != null ? ` · ${b.cycles} циклов` : ""),
+          cyc: b.cycles != null && h.rep.cycles != null ? `+${b.cycles - h.rep.cycles}` : "",
+          diff: cs.length >= 2 ? `${f3(Math.max(...cs) - Math.min(...cs))} В` : "", cap: b.capacity_ah ? `${Math.round(b.capacity_ah)} А·ч` : "" }); }
     h.rep = { t: nowSec(), cycles: b.cycles ?? null, month };
     await env.STATE.put("health", JSON.stringify(h));
   }
@@ -334,6 +354,7 @@ async function handleBms(request, env) {
     if (goneErr && !b.err) good.push(`✅ <b>Ошибка BMS снята</b> — ${esc(errList(goneErr).join(", "))}`);
     if (bad.length) await tgSendAll(env, msg([...bad, battHead(b)], quote(battTech(b))));
     else if (good.length) await tgSendAll(env, msg([...good, battHead(b)]), SILENT);
+    if (bad.length || good.length) await pushSend(env, "alarm", ...alarmPush(b, bad.length ? bad : good, !!bad.length));
   }
 
   // быстрое определение света по току батареи (до оповещений по заряду — чтобы в них было актуальное «свет есть/нет»)
@@ -1286,6 +1307,9 @@ async function widgetData(env) {
   // последняя версия приложения (номер сборки) — приложение само предложит обновиться
   const tag = await env.STATE.get("apk_tag"), am = tag && tag.match(/^widget-v(\d+)$/);
   if (am) out.apk = Number(am[1]);
+  const wt = Number(await env.STATE.get("watch_tag") || 0); if (wt) out.wapk = wt; // последняя сборка для часов — кнопка «Скачать» в настройках
+  const fm = await env.STATE.get("fw_meta", "json"), fr = await env.STATE.get("fw_req", "json");
+  out.fw = { cur: b && b.fw ? String(b.fw) : null, last: fm ? String(fm.ver) : null, req: !!fr }; // прошивка платы — кнопка «Обновить»
   return out;
 }
 
@@ -1368,6 +1392,12 @@ async function handleApp(request, env, path) {
     all[String(user.id)] = me;
     await env.STATE.put("notif", JSON.stringify(all));
     return json({ ok: true, settings: me });
+  }
+  if (path === "/app/fw" && request.method === "POST") { // кнопка «Обновить плату» в настройках приложения
+    const m = await env.STATE.get("fw_meta", "json"), b = await getBms(env);
+    if (!m || !b || !b.fw || b.fw === m.ver) return json({ error: "нечего обновлять" }, 400);
+    await env.STATE.put("fw_req", JSON.stringify({ ver: m.ver, at: nowSec() }));
+    return json({ ok: true, ver: m.ver });
   }
   if (path === "/app/release" && request.method === "POST") {
     await env.STATE.put("app_pause_until", String(nowSec() + APP_PAUSE_MIN * 60));
