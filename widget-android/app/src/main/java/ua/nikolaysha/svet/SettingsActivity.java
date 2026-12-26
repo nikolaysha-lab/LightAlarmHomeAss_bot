@@ -160,6 +160,13 @@ public class SettingsActivity extends Activity {
             Push.show(this, "off", "🔴 Свет пропал · пример", "🔋 85% · хватит ~16 ч\n📅 по графику включение в 18:00", d);
         });
         col.addView(test, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.Switch lk = new android.widget.Switch(this);
+        lk.setText("📡 Связь: плата и SmartESS"); lk.setTextColor(0xFFFFFFFF); lk.setTextSize(15);
+        lk.setChecked(Push.p(this).getBoolean("link", false));
+        lk.setOnCheckedChangeListener((v, on) -> Push.p(this).edit().putBoolean("link", on).apply());
+        LinearLayout.LayoutParams lkp = new LinearLayout.LayoutParams(-1, -2); lkp.topMargin = px(14);
+        col.addView(lk, lkp);
+        col.addView(text("Пропала или вернулась связь с платой у батареи или SmartESS. Включи только у себя — остальным это не нужно.", 13, false));
         col.addView(text("Чтобы о свете и графике не приходило дважды: в боте «Открыть» → «Оповещения» выключи «Свет пропал / появился» и «График ДТЭК». Бот останется запасным каналом.", 13, false));
 
         // часы: что подключено и видно ли там «Светлячок»

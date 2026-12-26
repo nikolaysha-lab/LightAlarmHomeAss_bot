@@ -40,6 +40,7 @@ final class Push {
             {"v2_battery", "🟠 Батарея садится", "Тихо в шторку. Заряд падает, света нет долго", "3", "FFB547"},
             {"v2_schedule", "📅 График ДТЭК", "Тихо в шторку. Новый график, изменения, экстренные", "3", "4AA3FF"},
             {"v2_full", "✅ Батарея заряжена", "Тихо в шторку. Со скольки и за сколько зарядилась", "3", "3ECF7A"},
+            {"v2_link", "📡 Связь: плата и SmartESS", "Тихо в шторку. Пропала или вернулась связь (включается в настройках)", "3", "FFB547"},
             {"update", "📲 Новая версия приложения", "Нажми — скачается и установится поверх", "2", "4AA3FF"},
     };
     static final String[] OLD = {"off", "on", "battery", "schedule"};
@@ -179,7 +180,8 @@ final class Push {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         int color = color(type);
-        int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) || "critical".equals(type) || "full".equals(type) ? 2 : 3;
+        int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) || "critical".equals(type) || "full".equals(type) ? 2 : "link".equals(type) ? 4 : 3;
+        if ("link".equals(type)) color = "ok".equals(g(d, "c_lvl")) ? 0xFF3ECF7A : "warn".equals(g(d, "c_lvl")) ? 0xFFFFB547 : 0xFFFF5A5F;
         PendingIntent open = SvetWidget.link(c, "schedule".equals(type) ? SvetWidget.OPEN_DTEK : SvetWidget.OPEN_APP, 20);
         Notification.Builder nb = new Notification.Builder(c, row(type)[0])
                 .setSmallIcon(R.drawable.ic_notif)
@@ -202,7 +204,33 @@ final class Push {
             // на часах — только «Тихо до утра» (свои кнопки часов заменяют телефонные; совсем без кнопок Android не даёт)
             wear.addAction(quietA);
         }
-        if (card) {
+        if ("link".equals(type)) {
+            // карточка «Связь»: слева сколько нет данных / сколько не было, справа облако, плата, батарея
+            String h = g(d, "c_head").isEmpty() ? head(title) : g(d, "c_head");
+            RemoteViews big = new RemoteViews(c.getPackageName(), R.layout.notif_big);
+            big.setTextColor(R.id.n_dot, color);
+            big.setTextViewText(R.id.n_head, h);
+            big.setTextViewText(R.id.n_soc, g(d, "c_dur"));
+            big.setTextViewText(R.id.n_unit, " " + g(d, "c_unit"));
+            big.setViewVisibility(R.id.n_bar, android.view.View.GONE);
+            big.setTextViewText(R.id.n_note, g(d, "c_note"));
+            big.setTextViewText(R.id.n_rtitle, "связь");
+            android.text.SpannableStringBuilder L = new android.text.SpannableStringBuilder();
+            String[][] rows = {{"облако", g(d, "c_cl")}, {"плата", g(d, "c_bd")}, {"батарея", g(d, "c_bt")}};
+            for (String[] r : rows) {
+                if (L.length() > 0) L.append("\n");
+                L.append(r[0]).append("  ");
+                int st = L.length(); L.append(r[1]);
+                int vc = "нет".equals(r[1]) ? 0xFFFF5A5F : "н/д".equals(r[1]) || r[1].isEmpty() ? 0xFF9A9AA0 : 0xFF3ECF7A;
+                L.setSpan(new android.text.style.ForegroundColorSpan(vc), st, L.length(), 0);
+            }
+            big.setTextViewText(R.id.n_list, L);
+            big.setViewVisibility(R.id.n_rnote, android.view.View.GONE);
+            RemoteViews small = new RemoteViews(c.getPackageName(), R.layout.notif_small);
+            small.setTextViewText(R.id.n_line, h + " · " + g(d, "c_dur"));
+            nb.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomContentView(small).setCustomBigContentView(big);
+            nb.setContentTitle(title).setContentText(g(d, "c_unit") + " " + g(d, "c_dur") + (g(d, "c_note").isEmpty() ? "" : " · " + g(d, "c_note")));
+        } else if (card) {
             // карточка в стиле виджета: слева статус, крупно заряд, подпись, полоса; справа отключения сегодня
             String h = head(title), noteS = note.replaceAll(" · .*$", "");
             String sub = "full".equals(type) ? (noteS + (right.isEmpty() ? "" : " " + right)).trim()
@@ -286,7 +314,7 @@ final class Push {
         if (!"update".equals(type)) {
             String h2 = head(title);
             java.util.Map<String, String> w = new java.util.HashMap<>();
-            w.put("type", type); w.put("title", ("on".equals(type) || "full".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);
+            w.put("type", type); w.put("title", "link".equals(type) ? title : ("on".equals(type) || "full".equals(type) ? "🟢 " : "battery".equals(type) ? "🟠 " : "schedule".equals(type) ? "📅 " : "🔴 ") + h2);
             w.put("w_head", h2); w.put("c_soc", soc);
             String nS = note.replaceAll(" · .*$", "");
             w.put("w_batt", soc.isEmpty() ? "" : soc + "%" + (nS.isEmpty() ? "" : " · " + nS)); // «85% · хватит до 02:05»
@@ -296,6 +324,11 @@ final class Push {
             w.put("w_was", right);
             w.put("w_lines", card ? "" : body); // график: «Завтра · без света 5 ч» и строки отключений
             w.put("w_text", card ? watchText(note, r1, right) : body);
+            if ("link".equals(type)) { // круг «Связь» на часах
+                w.put("w_head", g(d, "c_head")); w.put("w_what", g(d, "c_what")); w.put("w_lvl", g(d, "c_lvl"));
+                w.put("w_dur", g(d, "c_dur")); w.put("w_note", g(d, "c_wn"));
+                w.put("w_text", g(d, "c_unit") + " " + g(d, "c_dur") + " · " + g(d, "c_wn"));
+            }
             Watch.send(c, new org.json.JSONObject(w).toString());
         }
         Notification n = nb

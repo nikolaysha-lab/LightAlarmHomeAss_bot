@@ -412,6 +412,7 @@ async function handleBms(request, env) {
   }
   if (saving) {
     if (prev.lost) await tgSendAll(env, msg([`${ICON_BOARD} <b>Плата у батареи снова на связи</b>`], quote([row("⏳", "", `не было данных ${fmtDuration(now - prev.at)}`)])), SILENT, undefined, "link");
+    if (prev.lost) await linkPush(env, "board", true, now - prev.at, { soc: b.soc, cloudOk: !((await env.STATE.get("link", "json")) || {}).lost });
     await env.STATE.put("bms", JSON.stringify(b));
   }
   const update = await fwCheck(env, b.fw);
@@ -479,6 +480,7 @@ async function checkBmsLink(env) {
     await tgSendAll(env, msg([`⚠️ <b>Нет данных от платы у батареи</b> · ${fmtDuration(age)}`],
       quote(link.lost ? ["☁️  SmartESS тоже молчит — скорее всего, дома нет интернета"]
                       : ["📟  Проверьте, что плата включена и ловит Wi‑Fi", "💡  Свет пока определяется по SmartESS · до 15 мин"])), NIGHT_SILENT, undefined, "link");
+    await linkPush(env, "board", false, age, { lastAt: prev.at, cloudOk: !link.lost });
   }
 }
 
@@ -604,6 +606,25 @@ async function pushTest(request, env) {
     out.lift.push({ name: t.name, at: t.at, status: r.status, resp: (await r.text()).slice(0, 200) });
   }
   return new Response(JSON.stringify(out, null, 1), { headers: { "Content-Type": "application/json" } });
+}
+// пуш о связи (плата у батареи / SmartESS): телефон рисует карточку «Связь», часы — свой круг
+// lvl: bad — плохо, warn — пропало, но свет и заряд всё равно видны, ok — вернулось
+async function linkPush(env, what, back, sec, o = {}) {
+  const st = (await getState(env)) || {};
+  const soc = o.soc != null ? Math.round(o.soc) + "%" : "н/д";
+  const board = what === "board" ? !back ? "нет" : "есть" : o.boardOk ? "есть" : "нет";
+  const cloud = what === "cloud" ? !back ? "нет" : "есть" : o.cloudOk ? "есть" : "нет";
+  const name = what === "board" ? "Плата у батареи" : "SmartESS";
+  const title = back ? `✅ ${what === "board" ? "Плата" : "SmartESS"} снова на связи` : what === "board" ? "⚠️ Плата у батареи не на связи" : "⚠️ Нет данных от инвертора (SmartESS)";
+  const note = !back ? (o.lastAt ? "последние данные в " + kyivTime(o.lastAt * 1000) : "")
+    : what === "board" ? `батарея ${soc}` + (st.grid_on === undefined ? "" : st.grid_on ? " · свет есть" : " · света нет")
+    : board === "есть" ? "всё работает" : "плата пока молчит";
+  const lvl = back ? "ok" : what === "cloud" && o.boardOk ? "warn" : "bad";
+  const wnote = !back ? (what === "cloud" ? (o.boardOk ? "плата на связи" : "плата тоже молчит") : note.replace("последние данные", "данные были"))
+    : what === "board" ? "не было · батарея " + soc : "не было";
+  await pushSend(env, "link", title, `${back ? "не было" : "нет данных"} ${hClock(sec)} · ${note}`,
+    { what, lvl, dur: hClock(sec), unit: back ? "не было" : "нет данных", note: what === "cloud" && !back && o.boardOk ? "свет и заряд — по плате, она на связи" : note,
+      cl: cloud, bd: board, bt: what === "board" && !back ? "н/д" : soc, head: title.replace(/^[✅⚠️\s]+/u, ""), wn: wnote, name });
 }
 // телефон сообщает свой токен (при установке и когда Firebase его меняет). Данные в пушах те же, что открыто отдаёт /widget
 async function pushRegister(request, env) {
@@ -786,6 +807,7 @@ async function check(env) {
   if (ts && ts !== link.ts && (link.lost || now - (link.saved || 0) >= LINK_SAVE_SEC)) {
     if (link.lost) {
       await tgSendAll(env, msg([`✅ <b>SmartESS снова на связи</b> · ${kyivTime()}`], quote([row("⏳", "", `не было данных ${fmtDuration(now - link.seen)}`)])), SILENT, undefined, "link");
+      { const bm = await getBms(env); await linkPush(env, "cloud", true, now - link.seen, { soc: bm && bm.fresh ? bm.soc : null, boardOk: !!(bm && bm.fresh) }); }
     }
     link.ts = ts; link.seen = now; link.saved = now; link.lost = false; linkChanged = true;
   } else if (!link.lost && (!ts || ts === link.ts) && now - link.seen > STALE_MIN * 60) {
@@ -793,6 +815,7 @@ async function check(env) {
     await tgSendAll(env, msg([`⚠️ <b>Нет данных от инвертора (SmartESS)</b> · ${fmtDuration(now - link.seen)}`],
       quote(viaBoard ? ["💡  Свет определяется по плате · ~30 сек"]
                      : ["📟  Плата тоже молчит — скорее всего, дома нет интернета", "Пока связи нет, о свете бот сообщить не сможет"])), viaBoard ? NIGHT_SILENT : undefined, undefined, viaBoard ? "link" : undefined);
+    { const bm = await getBms(env); await linkPush(env, "cloud", false, now - link.seen, { lastAt: link.seen, soc: bm && bm.fresh ? bm.soc : null, boardOk: !!(bm && bm.fresh) }); }
     link.lost = true; linkChanged = true;
   }
   if (linkChanged) try { await env.STATE.put("link", JSON.stringify(link)); }

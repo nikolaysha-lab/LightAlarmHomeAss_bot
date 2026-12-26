@@ -87,6 +87,7 @@ public class AlertActivity extends Activity {
             String head = d.optString("w_head");
             String lines = d.optString("w_lines");
             if ("schedule".equals(type)) { schedule(cv, o, sw, head, lines); return; }
+            if ("link".equals(type)) { link(cv, WatchListener.color(d)); return; }
             String until = d.optString("w_until");
             if ("off".equals(type) && !until.isEmpty()) { // аварийные по адресу
                 String why = head.replaceFirst("^ДТЭК:\\s*", "");
@@ -114,6 +115,27 @@ public class AlertActivity extends Activity {
             if (next.isEmpty()) { next = was; was = ""; } // «за 3:20» у «Заряжена» — второй строкой
             text(cv, next, cx, cy + h * 0.255f, w * 0.064f, 0xFFFFFFFF, false);
             text(cv, was, cx, cy + h * 0.335f, w * 0.05f, 0xFF888888, false);
+        }
+
+        /** «Связь»: значок платы или облака, что случилось, крупно время, строка под ним */
+        void link(Canvas cv, int col) {
+            float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
+            android.graphics.drawable.Drawable ic = getContext().getDrawable("cloud".equals(d.optString("w_what")) ? R.drawable.ic_cloud : R.drawable.ic_chip);
+            if (ic != null) {
+                int s = (int) (w * 0.15f);
+                ic = ic.mutate(); ic.setTint(col);
+                ic.setBounds((int) (cx - s / 2f), (int) (cy - h * 0.33f), (int) (cx + s / 2f), (int) (cy - h * 0.33f + s));
+                ic.draw(cv);
+            }
+            String head = d.optString("w_head");
+            int cut = head.indexOf(" не на связи") > 0 ? head.indexOf(" не на связи") : head.indexOf(" снова") > 0 ? head.indexOf(" снова")
+                    : head.indexOf(" от ") > 0 ? head.indexOf(" от ") : -1;
+            if (cut > 0) { // две строки, как на макете: «Плата у батареи / не на связи»
+                text(cv, head.substring(0, cut).replace(" (SmartESS)", ""), cx, cy - h * 0.07f, w * 0.068f, 0xFFFFFFFF, false);
+                text(cv, head.substring(cut + 1).replace("инвертора (SmartESS)", "SmartESS"), cx, cy + h * 0.005f, w * 0.068f, 0xFFFFFFFF, false);
+            } else text(cv, head, cx, cy - h * 0.03f, w * 0.068f, 0xFFFFFFFF, false);
+            text(cv, d.optString("w_dur"), cx, cy + h * 0.2f, w * 0.18f, col, false);
+            text(cv, d.optString("w_note"), cx, cy + h * 0.3f, w * 0.058f, 0xFF9A9AA0, false);
         }
 
         static long day(java.util.Calendar c) {

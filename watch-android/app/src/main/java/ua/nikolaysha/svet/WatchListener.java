@@ -31,6 +31,14 @@ public class WatchListener extends WearableListenerService {
         return "on".equals(type) || "full".equals(type) ? 0xFF3ECF7A : "battery".equals(type) ? 0xFFFFB547 : "schedule".equals(type) ? 0xFF4AA3FF : 0xFFFF5A5F;
     }
 
+    /** цвет события; у «Связи» — по уровню: вернулась зелёный, пропал SmartESS (плата на связи) жёлтый, иначе красный */
+    static int color(JSONObject d) {
+        String type = d.optString("type");
+        if (!"link".equals(type)) return color(type);
+        String l = d.optString("w_lvl");
+        return "ok".equals(l) ? 0xFF3ECF7A : "warn".equals(l) ? 0xFFFFB547 : 0xFFFF5A5F;
+    }
+
     static void show(Context c, JSONObject d) {
         String type = d.optString("type");
         NotificationManager nm = c.getSystemService(NotificationManager.class);
@@ -40,7 +48,7 @@ public class WatchListener extends WearableListenerService {
         PendingIntent pi = PendingIntent.getActivity(c, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         nm.notify("off".equals(type) || "on".equals(type) ? 1 : 2, new Notification.Builder(c, "log")
                 .setSmallIcon(R.drawable.ic_notif)
-                .setColor(color(type))
+                .setColor(color(d))
                 .setContentTitle(d.optString("title"))
                 .setContentText(d.optString("w_text"))
                 .setContentIntent(pi) // нажатие в списке — снова круг
