@@ -630,6 +630,11 @@ async function pushTest(request, env) {
 }
 // пуш о связи (плата у батареи / SmartESS): телефон рисует карточку «Связь», часы — свой круг
 // lvl: bad — плохо, warn — пропало, но свет и заряд всё равно видны, ok — вернулось
+// плата на связи = присылает данные; батарея = плата при этом видит BMS по Bluetooth (это разные вещи)
+function linkOf(bm) {
+  const boardOk = !!bm && bm.age < BMS_STALE_MIN * 60;
+  return { boardOk, bmsOk: !!bm && bm.fresh, soc: bm && bm.fresh ? bm.soc : null };
+}
 async function linkPush(env, what, back, sec, o = {}) {
   const st = (await getState(env)) || {};
   const soc = o.soc != null ? Math.round(o.soc) + "%" : "н/д";
@@ -639,12 +644,13 @@ async function linkPush(env, what, back, sec, o = {}) {
   const title = back ? `✅ ${what === "board" ? "Плата" : "SmartESS"} снова на связи` : what === "board" ? "⚠️ Плата у батареи не на связи" : "⚠️ Нет данных от инвертора (SmartESS)";
   const note = !back ? (o.lastAt ? "последние данные в " + kyivTime(o.lastAt * 1000) : "")
     : what === "board" ? `батарея ${soc}` + (st.grid_on === undefined ? "" : st.grid_on ? " · свет есть" : " · света нет")
-    : board === "есть" ? "всё работает" : "плата пока молчит";
+    : !o.boardOk ? "плата пока молчит" : o.bmsOk ? "всё работает" : "плата на связи, батарея (BMS) не отвечает";
   const lvl = back ? "ok" : what === "cloud" && o.boardOk ? "warn" : "bad";
-  const wnote = !back ? (what === "cloud" ? (o.boardOk ? "плата на связи" : "плата тоже молчит") : note.replace("последние данные", "данные были"))
+  const boardTxt = !o.boardOk ? "плата тоже молчит" : o.bmsOk ? "плата на связи" : "плата на связи, батарея не отвечает";
+  const wnote = !back ? (what === "cloud" ? boardTxt : note.replace("последние данные", "данные были"))
     : what === "board" ? "не было · батарея " + soc : "не было";
   await pushSend(env, "link", title, `${back ? "не было" : "нет данных"} ${hClock(sec)} · ${note}`,
-    { what, lvl, dur: hClock(sec), unit: back ? "не было" : "нет данных", note: what === "cloud" && !back && o.boardOk ? "свет и заряд — по плате, она на связи" : note,
+    { what, lvl, dur: hClock(sec), unit: back ? "не было" : "нет данных", note: what === "cloud" && !back ? (o.boardOk && o.bmsOk ? "свет и заряд — по плате, она на связи" : boardTxt) : note,
       cl: cloud, bd: board, bt: what === "board" && !back ? "н/д" : soc, head: title.replace(/^[✅⚠️\s]+/u, ""), wn: wnote, name });
 }
 // телефон сообщает свой токен (при установке и когда Firebase его меняет). Данные в пушах те же, что открыто отдаёт /widget
@@ -828,7 +834,7 @@ async function check(env) {
   if (ts && ts !== link.ts && (link.lost || now - (link.saved || 0) >= LINK_SAVE_SEC)) {
     if (link.lost) {
       await tgSendAll(env, msg([`✅ <b>SmartESS снова на связи</b> · ${kyivTime()}`], quote([row("⏳", "", `не было данных ${fmtDuration(now - link.seen)}`)])), SILENT, undefined, "link");
-      { const bm = await getBms(env); await linkPush(env, "cloud", true, now - link.seen, { soc: bm && bm.fresh ? bm.soc : null, boardOk: !!(bm && bm.fresh) }); }
+      { const bm = await getBms(env); await linkPush(env, "cloud", true, now - link.seen, linkOf(bm)); }
     }
     link.ts = ts; link.seen = now; link.saved = now; link.lost = false; linkChanged = true;
   } else if (!link.lost && (!ts || ts === link.ts) && now - link.seen > STALE_MIN * 60) {
@@ -836,7 +842,7 @@ async function check(env) {
     await tgSendAll(env, msg([`⚠️ <b>Нет данных от инвертора (SmartESS)</b> · ${fmtDuration(now - link.seen)}`],
       quote(viaBoard ? ["💡  Свет определяется по плате · ~30 сек"]
                      : ["📟  Плата тоже молчит — скорее всего, дома нет интернета", "Пока связи нет, о свете бот сообщить не сможет"])), viaBoard ? NIGHT_SILENT : undefined, undefined, viaBoard ? "link" : undefined);
-    { const bm = await getBms(env); await linkPush(env, "cloud", false, now - link.seen, { lastAt: link.seen, soc: bm && bm.fresh ? bm.soc : null, boardOk: !!(bm && bm.fresh) }); }
+    { const bm = await getBms(env); await linkPush(env, "cloud", false, now - link.seen, { lastAt: link.seen, ...linkOf(bm) }); }
     link.lost = true; linkChanged = true;
   }
   if (linkChanged) try { await env.STATE.put("link", JSON.stringify(link)); }
