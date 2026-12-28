@@ -44,7 +44,9 @@ wifi:
   ap:
     ssid: "JK-Bridge-Setup"
     password: "jkbridge123"
-  reboot_timeout: 15min
+  reboot_timeout: 15min      # нет Wi-Fi 15 мин — перезагрузка и новая попытка
+  power_save_mode: none      # без экономии: роутер с объединёнными 2,4 и 5 ГГц (Wi-Fi 6) реже «теряет» плату
+  fast_connect: false        # каждый раз искать сеть заново, а не цепляться за старый канал
 
 captive_portal:
 
@@ -87,6 +89,10 @@ globals:
   - id: bot_ok
     type: bool
     initial_value: "true"
+  # сколько минут подряд Wi-Fi есть, а бот не отвечает (через 20 — перезагрузка)
+  - id: bot_fail_min
+    type: int
+    initial_value: "0"
   - id: do_update
     type: bool
     initial_value: "false"
@@ -299,6 +305,13 @@ interval:
             wifi.connected:
           then:
             - script.execute: send_data
+      # Wi-Fi вроде есть, но в интернет не выходим 20 минут подряд — перезагружаемся и подключаемся заново
+      - lambda: |-
+          if (!wifi::global_wifi_component->is_connected() || id(bot_ok)) { id(bot_fail_min) = 0; return; }
+          if (++id(bot_fail_min) >= 20) {
+            ESP_LOGW("bridge", "Бот не отвечает 20 мин при Wi-Fi — перезагрузка");
+            App.safe_reboot();
+          }
   # Свет по току батареи: разряд > 1.5 А 30 сек = света нет; ток > -0.5 А 30 сек = свет есть
   - interval: 10s
     then:
