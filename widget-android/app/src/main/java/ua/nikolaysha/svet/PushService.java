@@ -22,6 +22,6 @@ public class PushService extends FirebaseMessagingService {
         if (!Push.onPhone(this, type)) return; // выключено в настройках (связь — по умолчанию выключена)
         if (Push.quiet(this) && !"critical".equals(type)) return; // «Тихо до утра» — только виджет
         String title = d.get("title"), body = d.get("body");
-        Push.show(this, type, title == null ? "Светлячок" : title, body == null ? "" : body, d);
+        Push.show(this, type, title == null ? "Світлячок" : title, body == null ? "" : body, d);
     }
 }

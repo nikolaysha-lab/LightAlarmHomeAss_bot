@@ -43,7 +43,7 @@ final class Watch {
             for (Node n : nodes) sb.append("\n · ").append(n.getDisplayName());
             CapabilityInfo ci = Tasks.await(Wearable.getCapabilityClient(c)
                     .getCapability("svet_watch", CapabilityClient.FILTER_ALL), 10, TimeUnit.SECONDS);
-            sb.append("\n«Светлячок» на часах: ").append(ci.getNodes().isEmpty() ? "не виден" : "есть");
+            sb.append("\n«Світлячок» на часах: ").append(ci.getNodes().isEmpty() ? "не виден" : "есть");
         } catch (Exception e) { sb.append("\nОшибка: ").append(e.getMessage()); }
         String last = Push.p(c).getString("watchLast", ""), err = Push.p(c).getString("watchErr", "");
         if (!last.isEmpty()) sb.append("\nПоследнее: ").append(last);

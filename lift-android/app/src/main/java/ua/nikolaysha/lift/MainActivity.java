@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
         TextView d = text(14, 0xFF9A9AA0, false); d.setText("Придёт на телефон и на часы"); d.setPadding(0, dp(6), 0, dp(18)); p.addView(d);
         for (String type : new String[]{"soon", "off", "on"}) p.addView(button(Lift.title(type), Hero.accent(type), v -> Lift.show(this, type)), lp());
         TextView w = text(13, 0xFF9A9AA0, false); w.setPadding(0, dp(24), 0, dp(24));
-        w.setText("Нет на часах — в Mi Fitness включи уведомления «Светлячок · Лифт» и проверь, что телефон не в «Не беспокоить».");
+        w.setText("Нет на часах — в Mi Fitness включи уведомления «Світлячок · Ліфт» и проверь, что телефон не в «Не беспокоить».");
         p.addView(w);
         p.addView(button("Закрыть", 0xFF2A2B31, v -> p.setVisibility(View.GONE)), lp());
         return p;

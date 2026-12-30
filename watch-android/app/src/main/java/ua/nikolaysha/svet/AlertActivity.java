@@ -104,6 +104,13 @@ public class AlertActivity extends Activity {
             }
             if ("battery".equals(type)) head = head.replaceAll("\\s*\\d+%$", ""); // процент и так крупно в центре
             if ("full".equals(type)) head = "Заряжена";
+            // знак «Світлячок» над заголовком: дом горит / погас / светлячок краснеет (мало заряда)
+            if ("off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type) || "full".equals(type)) {
+                float ls = w * 0.15f;
+                cv.save(); cv.translate(cx - ls / 2, cy - h * 0.41f);
+                Logo.draw(cv, Logo.state(type), ls, false);
+                cv.restore();
+            }
             text(cv, "● " + head, cx, cy - h * 0.23f, w * 0.068f, col, true);
             String next = d.optString("w_next"), was = "off".equals(type) ? "" : d.optString("w_was");
             if (soc >= 0) {

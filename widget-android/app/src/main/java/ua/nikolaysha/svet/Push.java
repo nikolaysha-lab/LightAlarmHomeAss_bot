@@ -212,6 +212,8 @@ final class Push {
         PendingIntent open = SvetWidget.link(c, "schedule".equals(type) ? SvetWidget.OPEN_DTEK : SvetWidget.OPEN_APP, 20);
         Notification.Builder nb = new Notification.Builder(c, nightQuiet(c, type) ? "v2_quiet" : row(type)[0])
                 .setSmallIcon(R.drawable.ic_notif)
+                .setLargeIcon("off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type) || "full".equals(type)
+                        ? Logo.bitmap(Logo.state(type), (int) (64 * c.getResources().getDisplayMetrics().density), true) : null)
                 .setColor(color)
                 .setContentTitle(title)
                 .setContentText(body.contains("\n") ? body.substring(0, body.indexOf('\n')) : body)

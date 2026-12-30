@@ -44,7 +44,12 @@ public class SettingsActivity extends Activity {
         col.setBackgroundColor(0xFF0F2233);
 
         // ── шапка: версии и связь ──
-        col.addView(text("Светлячок", 26, true));
+        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        logo = new android.widget.ImageView(this);
+        top.addView(logo, new LinearLayout.LayoutParams(px(52), px(52)));
+        TextView tt = text("Світлячок", 26, true); tt.setPadding(px(12), 0, 0, 0);
+        top.addView(tt);
+        col.addView(top);
         verLine = text("", 13, false); col.addView(verLine);
         linkLine = text("", 15, false);
         linkLine.setPadding(px(14), px(12), px(14), px(12)); linkLine.setBackground(cardBg());
@@ -231,6 +236,7 @@ public class SettingsActivity extends Activity {
     }
 
     TextView diag, pushInfo, verLine, linkLine;
+    android.widget.ImageView logo;
     TextView[] updPhone, updWatch, updBoard;
     Button allow, updBtn, watchBtn, boardBtn;
 
@@ -285,7 +291,7 @@ public class SettingsActivity extends Activity {
         android.app.DownloadManager dm = getSystemService(android.app.DownloadManager.class);
         android.app.DownloadManager.Request rq = new android.app.DownloadManager.Request(android.net.Uri.parse(
                 "https://github.com/nikolaysha-lab/LightAlarmHomeAss_bot/releases/download/watch-v" + n + "/svet-watch.apk"))
-                .setTitle("Светлячок для часов w1." + n).setMimeType("application/vnd.android.package-archive")
+                .setTitle("Світлячок для часов w1." + n).setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "svet-watch-w1." + n + ".apk");
         dm.enqueue(rq);
@@ -349,6 +355,10 @@ public class SettingsActivity extends Activity {
             L.append(q[0]).append("      ");
         }
         linkLine.setText(L);
+        // знак в шапке: дом горит — свет есть; погас — батарея; красный светлячок — мало заряда; серый — нет связи
+        boolean anyLink = lk != null && (lk.optBoolean("cloud") || lk.optBoolean("board") || lk.optBoolean("bms"));
+        String ls = lk != null && !anyLink ? "nolink" : d.optBoolean("on", true) ? "on" : d.optInt("soc", 100) < 20 ? "low" : "off";
+        logo.setImageBitmap(Logo.bitmap(ls, px(52), true));
         SharedPreferences s = Update.p(this);
         String st = s.getString("state", "");
         updPhone[1].setText(last > cur ? "1." + cur + " · есть 1." + last + (st.isEmpty() ? "" : "\n" + st) : "1." + cur + " · последняя");
