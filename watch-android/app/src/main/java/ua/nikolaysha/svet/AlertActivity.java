@@ -106,8 +106,8 @@ public class AlertActivity extends Activity {
             if ("full".equals(type)) head = "Заряжена";
             // знак «Світлячок» над заголовком: дом горит / погас / светлячок краснеет (мало заряда)
             if ("off".equals(type) || "on".equals(type) || "battery".equals(type) || "critical".equals(type) || "full".equals(type)) {
-                float ls = w * 0.15f;
-                cv.save(); cv.translate(cx - ls / 2, cy - h * 0.41f);
+                float ls = w * 0.2f;
+                cv.save(); cv.translate(cx - ls / 2, cy - h * 0.45f);
                 Logo.draw(cv, Logo.state(type), ls, false);
                 cv.restore();
             }

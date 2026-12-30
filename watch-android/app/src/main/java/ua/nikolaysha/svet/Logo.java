@@ -42,13 +42,14 @@ final class Logo {
             p.setShader(null);
         }
         boolean on = "on".equals(st), low = "low".equals(st), none = "nolink".equals(st);
-        int dot = on ? 0xFFFFD84A : none ? 0xFF2E3650 : 0xFF4A5470;
+        // на часах (без плашки, на чёрном) погасший дом светлее, иначе его не видно
+        int dot = on ? 0xFFFFD84A : none ? (plate ? 0xFF2E3650 : 0xFF6A7390) : (plate ? 0xFF4A5470 : 0xFFA3ACC4);
         for (float[] d : DOTS) {
             p.setColor(dot); p.setAlpha(on ? (int) (255 * d[3]) : 255);
             c.drawCircle(d[0], d[1], d[2], p);
         }
         p.setAlpha(255);
-        p.setColor(0xFF0B1020);
+        p.setColor(plate ? 0xFF0B1020 : 0xFF1A2236); // на чёрном экране часов окно чуть светлее фона
         c.drawRoundRect(new RectF(45, 58, 75, 84), 6, 6, p);
         if (none) {
             p.setColor(0xFF5A6480); p.setTextSize(16); p.setFakeBoldText(true); p.setTextAlign(Paint.Align.CENTER);
@@ -58,7 +59,7 @@ final class Logo {
         }
         int core = low ? 0xFFFF8A8E : on ? 0xFFFFE98A : 0xFFFFD84A;
         int mid = low ? 0x99FF5A5F : 0xB3FFD84A;
-        float gr = on ? 17 : 10;
+        float gr = on ? 17 : plate ? 10 : 13; // на часах светлячок светит заметнее
         p.setShader(new RadialGradient(60, on ? 71 : 73, gr, new int[]{core, mid, Color.TRANSPARENT}, new float[]{0, .45f, 1}, Shader.TileMode.CLAMP));
         c.drawCircle(60, on ? 71 : 73, gr, p);
         p.setShader(null);
