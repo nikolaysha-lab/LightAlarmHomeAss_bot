@@ -48,6 +48,11 @@ final class Push {
     };
     static final String[] OLD = {"off", "on", "battery", "schedule"};
 
+    /** «Связь»: пропала и вернулась — отдельными уведомлениями (плата 50/51, SmartESS 52/53), чтобы видно было обе */
+    static int linkId(Map<String, String> d) {
+        return 50 + ("cloud".equals(g(d, "c_what")) ? 2 : 0) + ("ok".equals(g(d, "c_lvl")) ? 1 : 0);
+    }
+
     /** Группа уведомления для переключателей «телефон / часы» в настройках */
     static String group(String type) {
         return "off".equals(type) || "on".equals(type) ? "light" : "battery".equals(type) || "critical".equals(type) ? "battery" : type == null ? "" : type;
@@ -204,7 +209,7 @@ final class Push {
         if (nm == null) return;
         int color = color(type);
         int id = "off".equals(type) || "on".equals(type) ? 1 : "battery".equals(type) || "critical".equals(type) || "full".equals(type) ? 2
-                : "link".equals(type) ? 5 : "alarm".equals(type) ? 6 : "health".equals(type) ? 7 : 3;
+                : "link".equals(type) ? linkId(d) : "alarm".equals(type) ? 6 : "health".equals(type) ? 7 : 3;
         boolean kv = "link".equals(type) || "alarm".equals(type) || "health".equals(type); // карточки «слева крупно, справа список»
         if (kv) color = "ok".equals(g(d, "c_lvl")) ? 0xFF3ECF7A : "warn".equals(g(d, "c_lvl")) ? 0xFFFFB547
                 : "health".equals(type) ? 0xFF4AA3FF : 0xFFFF5A5F;
@@ -234,6 +239,10 @@ final class Push {
         if (kv) {
             // карточка в стиле остальных: слева крупно (время без связи / заряд / здоровье), справа список
             String h = g(d, "c_head").isEmpty() ? head(title) : g(d, "c_head");
+            if ("link".equals(type)) { // короткий заголовок в одну строку
+                boolean back = "ok".equals(g(d, "c_lvl")), cloud = "cloud".equals(g(d, "c_what"));
+                h = cloud ? (back ? "SmartESS на связи" : "Нет данных от SmartESS") : (back ? "Плата на связи" : "Плата не на связи");
+            }
             String big1, unit, rt; String[][] rows;
             if ("link".equals(type)) {
                 big1 = g(d, "c_dur"); unit = " " + g(d, "c_unit"); rt = "связь";
@@ -251,6 +260,11 @@ final class Push {
             big.setTextViewText(R.id.n_head, h);
             if (big1.isEmpty()) big.setViewVisibility(R.id.n_battrow, android.view.View.GONE);
             else { big.setTextViewText(R.id.n_soc, big1); big.setTextViewText(R.id.n_unit, unit); }
+            if ("link".equals(type)) { // время мельче процента и с отступом сверху — цифры не срезаются о заголовок
+                big.setTextViewTextSize(R.id.n_soc, android.util.TypedValue.COMPLEX_UNIT_SP, 38);
+                big.setViewPadding(R.id.n_battrow, 0, (int) (6 * c.getResources().getDisplayMetrics().density), 0, 0);
+                big.setTextViewTextSize(R.id.n_unit, android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+            }
             big.setViewVisibility(R.id.n_bar, android.view.View.GONE);
             big.setTextViewText(R.id.n_note, g(d, "c_note"));
             if ("alarm".equals(type) && !ok) big.setTextColor(R.id.n_note, color);
