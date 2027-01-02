@@ -18,6 +18,10 @@ substitutions:
 esphome:
   name: jk-bridge
   friendly_name: JK Bridge
+  on_boot:
+    priority: 600
+    then:
+      - lambda: 'id(dg_boots)++;'
 
 esp32:
   board: esp32-c3-devkitm-1
@@ -47,6 +51,8 @@ wifi:
   reboot_timeout: 15min      # нет Wi-Fi 15 мин — перезагрузка и новая попытка
   power_save_mode: none      # без экономии: роутер с объединёнными 2,4 и 5 ГГц (Wi-Fi 6) реже «теряет» плату
   fast_connect: false        # каждый раз искать сеть заново, а не цепляться за старый канал
+  on_disconnect:
+    - lambda: 'id(dg_drops)++;'
 
 captive_portal:
 
@@ -54,6 +60,10 @@ ota:
   - platform: http_request
 
 improv_serial:
+
+# причина последней перезагрузки — для диагностики обрывов
+debug:
+  update_interval: 24h
 
 esp32_ble_tracker:
   scan_parameters:
@@ -106,6 +116,26 @@ globals:
   - id: e_last
     type: uint32_t
     initial_value: "0"
+  # диагностика обрыва: копится, пока бот не получил данные, и переживает перезагрузку
+  - id: dg_boots          # перезагрузок с последней удачной отправки
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: dg_off            # секунд без Wi-Fi
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: dg_nf             # секунд с Wi-Fi, но бот не отвечал
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: dg_rmin           # худший сигнал за это время, дБм (0 — нет данных)
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: dg_drops          # сколько раз отваливался Wi-Fi с последней удачной отправки
+    type: int
+    initial_value: "0"
 
 output:
   - platform: gpio
@@ -122,6 +152,9 @@ http_request:
 sensor:
   - platform: wifi_signal
     id: rssi
+    update_interval: 60s
+  - platform: uptime
+    id: up_s
     update_interval: 60s
   - platform: jk_bms_ble
     jk_bms_ble_id: bms0
@@ -198,6 +231,9 @@ binary_sensor:
       id: dis_on
 
 text_sensor:
+  - platform: debug
+    reset_reason:
+      id: rst
   - platform: jk_bms_ble
     jk_bms_ble_id: bms0
     errors_bitmask_hex:
@@ -270,12 +306,23 @@ script:
             }
             root["e_in"] = roundf(id(e_in) * 10) / 10;
             root["e_out"] = roundf(id(e_out) * 10) / 10;
+            JsonObject dg = root["dg"].to<JsonObject>();
+            dg["up"] = (uint32_t) (id(up_s).has_state() ? id(up_s).state : millis() / 1000);
+            dg["boots"] = id(dg_boots) > 0 ? id(dg_boots) - 1 : 0;   // первая загрузка — не обрыв
+            dg["off"] = id(dg_off);
+            dg["nf"] = id(dg_nf);
+            dg["drops"] = id(dg_drops);
+            if (id(dg_rmin) < 0) dg["rmin"] = id(dg_rmin);
+            if (id(rst).has_state()) dg["rst"] = id(rst).state;
           capture_response: true
           max_response_buffer_size: 256
           on_response:
             then:
               - lambda: |-
                   id(bot_ok) = response->status_code == 200;
+                  if (response->status_code == 200) {   // бот получил — обрыв закончился, счётчики с нуля
+                    id(dg_boots) = 1; id(dg_off) = 0; id(dg_nf) = 0; id(dg_rmin) = 0; id(dg_drops) = 0;
+                  }
                   if (response->status_code != 200) {
                     ESP_LOGW("bridge", "Бот ответил %d", response->status_code);
                     return;
@@ -307,7 +354,14 @@ interval:
             - script.execute: send_data
       # Wi-Fi вроде есть, но в интернет не выходим 20 минут подряд — перезагружаемся и подключаемся заново
       - lambda: |-
-          if (!wifi::global_wifi_component->is_connected() || id(bot_ok)) { id(bot_fail_min) = 0; return; }
+          bool wifi = wifi::global_wifi_component->is_connected();
+          if (!wifi) id(dg_off) += 60;
+          else if (!id(bot_ok)) id(dg_nf) += 60;
+          if (wifi && !std::isnan(id(rssi).state) && (!id(bot_ok) || id(dg_rmin) != 0)) {
+            int r = (int) id(rssi).state;
+            if (id(dg_rmin) == 0 || r < id(dg_rmin)) id(dg_rmin) = r;
+          }
+          if (!wifi || id(bot_ok)) { id(bot_fail_min) = 0; return; }
           if (++id(bot_fail_min) >= 20) {
             ESP_LOGW("bridge", "Бот не отвечает 20 мин при Wi-Fi — перезагрузка");
             App.safe_reboot();

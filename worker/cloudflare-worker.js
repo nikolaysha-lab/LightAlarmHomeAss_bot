@@ -297,6 +297,32 @@ async function healthDaily(env) { // раз в день в 10:xx: итог ра�
     await env.STATE.put("health", JSON.stringify(h));
   }
 }
+// диагностика от платы: числа с ограничениями, причина перезагрузки — короткая строка
+function boardDiag(g) {
+  if (!g || typeof g !== "object") return null;
+  const n = (v, lo, hi) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : 0;
+  return { up: n(g.up, 0, 1e9), boots: n(g.boots, 0, 999), off: n(g.off, 0, 1e7), nf: n(g.nf, 0, 1e7), drops: n(g.drops, 0, 9999),
+    rmin: g.rmin != null ? n(g.rmin, -120, 0) : null, rst: typeof g.rst === "string" ? g.rst.slice(0, 40) : "" };
+}
+// почему плата молчала — по её же счётчикам
+function diagText(g, gap) {
+  if (!g) return ["плата без диагностики — обновите прошивку"];
+  const out = [], min = s => fmtDuration(s);
+  const raz = k => k % 10 >= 2 && k % 10 <= 4 && (k % 100 < 12 || k % 100 > 14) ? `${k} раза` : `${k} раз`;
+  if (g.boots > 0) out.push(`перезагружалась ${raz(g.boots)}` + (g.rst ? ` · ${rstRu(g.rst)}` : ""));
+  else if (g.up < gap) out.push("плата выключалась или перезагружалась" + (g.rst ? ` · ${rstRu(g.rst)}` : ""));
+  if (g.off >= 60) out.push(`Wi‑Fi не было ${min(g.off)}` + (g.drops > 1 ? ` · отваливался ${raz(g.drops)}` : ""));
+  if (g.nf >= 60) out.push(`Wi‑Fi был, а интернета нет ${min(g.nf)} — роутер или провайдер`);
+  if (g.rmin != null) out.push(`сигнал до ${g.rmin} дБм` + (g.rmin <= -80 ? " — слабый" : g.rmin <= -72 ? " — на грани" : ""));
+  if (!out.length) out.push("плата Wi‑Fi не теряла и отправляла — данные не доходили до бота");
+  return out;
+}
+function rstRu(r) {
+  const m = [[/power ?on/i, "пропадало питание"], [/brownout/i, "просело питание"], [/watchdog/i, "зависла (сторожевой таймер)"],
+    [/software|sw_|restart/i, "перезагрузка по программе"], [/panic|exception/i, "сбой программы"], [/deep ?sleep/i, "сон"], [/ext|pin/i, "кнопка RESET"]];
+  for (const [re, t] of m) if (re.test(r)) return t;
+  return r;
+}
 async function bmsKey(env) { return (await sha1("bms-" + env.TG_TOKEN)).slice(0, 24); }
 async function handleBms(request, env) {
   if (request.headers.get("X-Key") !== await bmsKey(env)) return new Response("forbidden", { status: 403 });
@@ -318,6 +344,7 @@ async function handleBms(request, env) {
     e_in: d.e_in, e_out: d.e_out,
     soh: d.soh, res: Array.isArray(d.res) ? d.res.slice(0, 32) : null,
     fw: d.fw != null ? String(d.fw) : (prev.fw ?? null),
+    dg: boardDiag(d.dg),  // что плата сама знает об обрыве (Wi-Fi, перезагрузки, сигнал)
     wk: prev.wk || null, // худший разброс банок под нагрузкой за текущий разряд (для отчёта о здоровье)
   };
   // статистика энергии: плата шлёт Вт·ч с момента включения, бот копит по дням
@@ -432,8 +459,12 @@ async function handleBms(request, env) {
     while (b.h7.length && b.h7[0][0] < hr - 7 * 86400) b.h7.shift();
   }
   if (saving) {
-    if (prev.lost) await tgSendAll(env, msg([`${ICON_BOARD} <b>Плата у батареи снова на связи</b>`], quote([row("⏳", "", `не было данных ${fmtDuration(now - prev.at)}`)])), SILENT, undefined, "link");
-    if (prev.lost) await linkPush(env, "board", true, now - prev.at, { soc: b.soc, cloudOk: !((await env.STATE.get("link", "json")) || {}).lost });
+    if (prev.lost) {
+      const why = diagText(b.dg, now - prev.at);
+      b.lastOut = { a: prev.at, b: now, why };
+      await tgSendAll(env, msg([`${ICON_BOARD} <b>Плата у батареи снова на связи</b>`], quote([row("⏳", "", `не было данных ${fmtDuration(now - prev.at)}`), ...why.map(t => row("🔎", "", t))])), SILENT, undefined, "link");
+      await linkPush(env, "board", true, now - prev.at, { soc: b.soc, why, cloudOk: !((await env.STATE.get("link", "json")) || {}).lost });
+    }
     await env.STATE.put("bms", JSON.stringify(b));
   }
   const update = await fwCheck(env, b.fw);
@@ -649,7 +680,7 @@ async function linkPush(env, what, back, sec, o = {}) {
   const boardTxt = !o.boardOk ? "плата тоже молчит" : o.bmsOk ? "плата на связи" : "плата на связи, батарея не отвечает";
   const wnote = !back ? (what === "cloud" ? boardTxt : note.replace("последние данные", "данные были"))
     : what === "board" ? "не было · батарея " + soc : "не было";
-  await pushSend(env, "link", title, `${back ? "не было" : "нет данных"} ${hClock(sec)} · ${note}`,
+  await pushSend(env, "link", title, `${back ? "не было" : "нет данных"} ${hClock(sec)} · ${note}` + (o.why ? "\n" + o.why.join("\n") : ""),
     { what, lvl, dur: hClock(sec), unit: back ? "не было" : "нет данных", note: what === "cloud" && !back ? (o.boardOk && o.bmsOk ? "свет и заряд — по плате, она на связи" : boardTxt) : note,
       cl: cloud, bd: board, bt: what === "board" && !back ? "н/д" : soc, head: title.replace(/^[✅⚠️\s]+/u, ""), wn: wnote, name });
 }
